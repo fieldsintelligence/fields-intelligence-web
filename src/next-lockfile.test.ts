@@ -13,7 +13,7 @@ const MINIMUM = {
   sharp: "0.35.5",
 } as const;
 
-const NEXT_PIN = "16.4.5";
+const NEXT_PIN = "16.5.3";
 
 type LockPackage = {
   version?: string;
@@ -174,7 +174,7 @@ function directNextPins(manifest: Manifest): { name: string; version: string }[]
     .map(([name, version]) => ({ name, version }));
 }
 
-test("package.json pins next, eslint-config-next, and direct @next/* at 16.4.5", () => {
+test("package.json pins next, eslint-config-next, and direct @next/* at 16.5.3", () => {
   const pins = directNextPins(readManifest());
   const names = pins.map((pin) => pin.name);
   assert.ok(names.includes("next"), "package.json dependencies.next is missing");
@@ -188,7 +188,7 @@ test("package.json pins next, eslint-config-next, and direct @next/* at 16.4.5",
   if (failures.length > 0) assert.fail(failures.join("\n"));
 });
 
-test("lockfile resolves next to 16.4.5 only", () => {
+test("lockfile resolves next to 16.5.3 only", () => {
   const lock = readLockfile();
   const root = lock.packages?.[""];
   assert.ok(root, "lockfile has no root package");
@@ -202,12 +202,23 @@ test("lockfile resolves next to 16.4.5 only", () => {
     `next resolved to ${versions.join(", ")}, expected only ${NEXT_PIN}`,
   );
   const text = readFileSync(LOCKFILE, "utf8");
-  assert.equal(text.includes('"next": "16.4.3"'), false);
-  assert.equal(text.includes("next-16.4.3.tgz"), false);
-  assert.equal(text.includes('"version": "16.4.3"'), false);
+  assert.equal(text.includes('"next": "16.4.5"'), false);
+  assert.equal(text.includes("next-16.4.5.tgz"), false);
+  assert.equal(text.includes('"version": "16.4.5"'), false);
 });
 
-test("lockfile resolves eslint-config-next and @next/* to 16.4.5", () => {
+// Next 16.5.3 also resolves independently versioned @next/safe-image-optimization*
+// packages (0.0.5). Those are not released on the Next.js version line.
+function isNextVersionedPackage(name: string): boolean {
+  return (
+    name === "eslint-config-next" ||
+    name === "@next/env" ||
+    name === "@next/eslint-plugin-next" ||
+    name.startsWith("@next/swc-")
+  );
+}
+
+test("lockfile resolves eslint-config-next and Next-versioned @next/* to 16.5.3", () => {
   const lock = readLockfile();
   const root = lock.packages?.[""];
   assert.ok(root, "lockfile has no root package");
@@ -217,12 +228,9 @@ test("lockfile resolves eslint-config-next and @next/* to 16.4.5", () => {
     ...root.devDependencies,
     ...root.optionalDependencies,
   })) {
-    if (name.startsWith("@next/")) assert.equal(version, NEXT_PIN, name);
+    if (isNextVersionedPackage(name)) assert.equal(version, NEXT_PIN, name);
   }
-  const entries = resolvedNamed(
-    lock,
-    (name) => name === "eslint-config-next" || name.startsWith("@next/"),
-  );
+  const entries = resolvedNamed(lock, isNextVersionedPackage);
   assert.ok(
     entries.some((entry) => entry.name === "eslint-config-next"),
     "expected a resolved eslint-config-next entry",
