@@ -13,7 +13,7 @@ const MINIMUM = {
   sharp: "0.35.5",
 } as const;
 
-const NEXT_PIN = "16.4.5";
+const NEXT_PIN = "16.5.3";
 
 type LockPackage = {
   version?: string;
@@ -174,7 +174,7 @@ function directNextPins(manifest: Manifest): { name: string; version: string }[]
     .map(([name, version]) => ({ name, version }));
 }
 
-test("package.json pins next, eslint-config-next, and direct @next/* at 16.4.5", () => {
+test("package.json pins next, eslint-config-next, and direct @next/* at 16.5.3", () => {
   const pins = directNextPins(readManifest());
   const names = pins.map((pin) => pin.name);
   assert.ok(names.includes("next"), "package.json dependencies.next is missing");
@@ -188,7 +188,7 @@ test("package.json pins next, eslint-config-next, and direct @next/* at 16.4.5",
   if (failures.length > 0) assert.fail(failures.join("\n"));
 });
 
-test("lockfile resolves next to 16.4.5 only", () => {
+test("lockfile resolves next to 16.5.3 only", () => {
   const lock = readLockfile();
   const root = lock.packages?.[""];
   assert.ok(root, "lockfile has no root package");
@@ -202,12 +202,12 @@ test("lockfile resolves next to 16.4.5 only", () => {
     `next resolved to ${versions.join(", ")}, expected only ${NEXT_PIN}`,
   );
   const text = readFileSync(LOCKFILE, "utf8");
-  assert.equal(text.includes('"next": "16.4.3"'), false);
-  assert.equal(text.includes("next-16.4.3.tgz"), false);
-  assert.equal(text.includes('"version": "16.4.3"'), false);
+  assert.equal(text.includes('"next": "16.4.5"'), false);
+  assert.equal(text.includes("next-16.4.5.tgz"), false);
+  assert.equal(text.includes('"version": "16.4.5"'), false);
 });
 
-test("lockfile resolves eslint-config-next and @next/* to 16.4.5", () => {
+test("lockfile resolves eslint-config-next and @next/* to 16.5.3", () => {
   const lock = readLockfile();
   const root = lock.packages?.[""];
   assert.ok(root, "lockfile has no root package");
