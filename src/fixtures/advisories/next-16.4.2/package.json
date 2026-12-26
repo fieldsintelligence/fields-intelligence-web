@@ -1,0 +1,7 @@
+{
+  "name": "advisory-fixture-next-16-4-2",
+  "private": true,
+  "dependencies": {
+    "next": "16.4.2"
+  }
+}

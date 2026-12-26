@@ -11,9 +11,9 @@ const NODE_VERSION = "24.22.1";
 const ENGINES_NODE = ">=24.22.1 <25";
 const VERCEL_CLI = "62.4.0";
 const SETUP_NODE_STEPS: Record<string, number> = {
-  "deploy-release.yml": 1,
+  "deploy-release.yml": 2,
   "pr-audit.yml": 1,
-  "pr-preview.yml": 1,
+  "pr-preview.yml": 2,
 };
 const VERCEL_INSTALLS: Record<string, number> = { "deploy-release.yml": 1, "pr-preview.yml": 1 };
 
@@ -81,6 +81,9 @@ function workflowProblems(text: string): string[] {
     if (/\bnpm\s+(install|i|add)\b[^\n]*\bvercel\b(?!@)/.test(line)) {
       problems.push(`${where}: vercel installed without a version`);
     }
+    if (/\bnpm\s+(exec|x)\b[^\n]*\bvercel\b/.test(line)) problems.push(`${where}: npm exec vercel`);
+    if (/\bpnpm\b[^\n]*\bvercel\b/.test(line)) problems.push(`${where}: pnpm vercel`);
+    if (/\byarn\s+global\s+add\b[^\n]*\bvercel\b/.test(line)) problems.push(`${where}: yarn global add vercel`);
   });
   return problems;
 }
@@ -153,6 +156,12 @@ test("checker rejects floating, unpinned and npx vercel CLI installs", () => {
     "run: npm i -g vercel",
     "run: npx vercel deploy --prebuilt",
     "run: npx -y vercel@62.4.0 build",
+    "run: npm exec vercel",
+    "run: npm x vercel",
+    "run: pnpm add -g vercel",
+    "run: pnpm add --global vercel",
+    "run: yarn global add vercel",
+    "run: npx vercel",
   ]) {
     assert.ok(workflowProblems(line).length > 0, `checker accepted ${line}`);
   }

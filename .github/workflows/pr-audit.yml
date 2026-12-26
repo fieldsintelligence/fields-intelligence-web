@@ -1,5 +1,6 @@
 # Pull requests to main. A high production advisory fails this check. Gray Beard does not merge a PR with a red audit.
 # deploy-release.yml runs the same `npm test` gate only on a versioned production deploy.
+# Docs-only PRs skip this workflow. A weekly schedule catches new advisories with no open PR.
 name: Production dependency audit
 
 on:
@@ -7,6 +8,21 @@ on:
     types: [opened, synchronize, reopened, ready_for_review]
     branches:
       - main
+    paths:
+      - package.json
+      - package-lock.json
+      - .npmrc
+      - .github/workflows/**
+      - .github/advisory-exceptions.yml
+      - scripts/check-github-advisories.mjs
+      - src/github-advisories.test.ts
+      - src/next-lockfile.test.ts
+      - src/react-lockfile.test.ts
+      - src/node24-ci.test.ts
+      - src/ci-hygiene.test.ts
+      - src/deploy-path.test.ts
+  schedule:
+    - cron: "0 7 * * 1"
   workflow_dispatch:
 
 permissions:
@@ -23,6 +39,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Setup Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -33,3 +51,8 @@ jobs:
       # Build first: the built-HTML test (src/how-it-works.test.ts) fails under CI=true without .next output.
       - name: Install deps, build, and audit gate
         run: npm ci --no-audit && npm run build && npm test
+
+      - name: GitHub Advisory Database gate
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node scripts/check-github-advisories.mjs

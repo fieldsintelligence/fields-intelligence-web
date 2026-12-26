@@ -2,6 +2,8 @@
 # Trigger: a pushed v*.*.* tag. Publishing a Release also pushes its tag, so the
 # tag push alone deploys once (a release trigger made a second deploy of the same tag).
 # workflow_dispatch: run by hand on a v*.*.* tag ref only; any other ref is skipped.
+# Pre-release tags such as v1.0.0-rc.1 are rejected. Rollback is a manual redeploy
+# of an older vX.Y.Z tag (see docs/deploy.md).
 name: Deploy production release
 
 on:
@@ -11,30 +13,31 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: vercel-production-${{ github.ref_name }}
+  group: vercel-production
   cancel-in-progress: false
 
 permissions:
   contents: read
 
 jobs:
-  Deploy-Production:
+  Verify:
     if: ${{ startsWith(github.ref, 'refs/tags/v') }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout release
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           ref: ${{ github.ref }}
 
       - name: Require semver tag
         run: |
           tag="${GITHUB_REF_NAME}"
-          if [[ ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.-]+)?$ ]]; then
-            echo "::error::${tag} is not a version tag (expected vX.Y.Z). Production deploy aborted."
+          if [[ ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::${tag} is not a production version tag (expected vX.Y.Z). Pre-releases are not deployed. Production deploy aborted."
             exit 1
           fi
-          echo "Deploying production from ${tag}"
+          echo "Verified production candidate ${tag}"
 
       - name: Setup Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -46,14 +49,34 @@ jobs:
       - name: Install deps, build, and audit gate
         run: npm ci --no-audit && npm run build && npm test
 
+  Deploy-Production:
+    needs: Verify
+    if: ${{ startsWith(github.ref, 'refs/tags/v') }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout release
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.ref }}
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24.22.1
+
       - name: Install Vercel CLI
         run: npm install --global vercel@62.4.0
 
-      # Org and project IDs are set on this command only, with --scope, so the
-      # CLI deploys the existing project. Vercel builds remotely.
+      # Org and project IDs and the token are set on this step's env only.
+      # Vercel CLI reads VERCEL_TOKEN from the environment. Vercel builds remotely.
       - name: Deploy to Vercel production
         id: deploy
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
         run: |
-          url="$(VERCEL_ORG_ID=${{ secrets.VERCEL_ORG_ID }} VERCEL_PROJECT_ID=${{ secrets.VERCEL_PROJECT_ID }} vercel deploy --prod --yes --scope fieldsintelligence --token=${{ secrets.VERCEL_TOKEN }})"
+          url="$(vercel deploy --prod --yes --scope fieldsintelligence)"
           echo "url=${url}" >> "$GITHUB_OUTPUT"
           echo "Production deployment URL: ${url}"
