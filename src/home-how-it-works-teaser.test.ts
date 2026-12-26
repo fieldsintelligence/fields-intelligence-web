@@ -389,9 +389,35 @@ async function connectCdp(wsUrl: string): Promise<CdpClient> {
   };
 }
 
-function stopProcess(child: ChildProcess | undefined): void {
-  if (!child || child.killed) return;
+function processExited(child: ChildProcess): boolean {
+  return child.exitCode !== null || child.signalCode !== null;
+}
+
+async function waitForExit(child: ChildProcess, timeoutMs: number): Promise<boolean> {
+  if (processExited(child)) return true;
+  return await new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      child.off("exit", onExit);
+      resolve(processExited(child));
+    }, timeoutMs);
+    const onExit = () => {
+      clearTimeout(timer);
+      resolve(true);
+    };
+    child.once("exit", onExit);
+  });
+}
+
+async function stopProcess(child: ChildProcess | undefined): Promise<void> {
+  if (!child || processExited(child)) return;
   child.kill("SIGTERM");
+  if (await waitForExit(child, 5000)) return;
+  child.kill("SIGKILL");
+  await waitForExit(child, 5000);
+}
+
+function removeTempDir(dir: string): void {
+  rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 }
 
 type LayoutBox = { left: number; right: number; top: number; bottom: number };
@@ -485,8 +511,8 @@ async function measureTeaser(pageUrl: string, width: number, height: number): Pr
       void sessionId;
     }
   } finally {
-    stopProcess(child);
-    rmSync(userData, { recursive: true, force: true });
+    await stopProcess(child);
+    removeTempDir(userData);
   }
 }
 
@@ -524,7 +550,7 @@ test(
         `at 390px the page must not overflow horizontally (scrollWidth=${mobile.scrollWidth})`,
       );
     } finally {
-      stopProcess(server);
+      await stopProcess(server);
     }
   },
 );
