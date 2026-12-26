@@ -12,24 +12,8 @@ const PASSTHROUGH_EXACT = new Set(["/contact", "/how-it-works", "/opengraph-imag
 const PASSTHROUGH_PREFIXES = ["/api", "/_next", "/.well-known"];
 
 function hostname(request: NextRequest): string {
-  const candidates = [
-    request.headers.get("host"),
-    request.headers.get("x-forwarded-host"),
-    request.nextUrl.hostname,
-  ];
-  const normalized: string[] = [];
-  for (const value of candidates) {
-    if (!value) continue;
-    for (const part of value.split(",")) {
-      const name = part.trim().toLowerCase().replace(/:\d+$/, "");
-      if (name) normalized.push(name);
-    }
-  }
-  return (
-    normalized.find((name) => name === site.blogHost || APEX_HOSTS.has(name)) ??
-    normalized[0] ??
-    ""
-  );
+  const raw = request.headers.get("host") ?? request.nextUrl.hostname ?? "";
+  return raw.split(",")[0]?.trim().toLowerCase().replace(/:\d+$/, "") ?? "";
 }
 
 /**

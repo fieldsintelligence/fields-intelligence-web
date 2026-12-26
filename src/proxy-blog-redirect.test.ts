@@ -135,6 +135,11 @@ test("a dotted figure path is not redirected", () => {
   assert.equal(response.status, 200);
 });
 
+function expectIndex(host: string, pathname: string, extra = "", scheme = "https"): void {
+  const dest = expectRedirect(host, pathname, extra, scheme);
+  assert.equal(dest.pathname, "/", `${scheme}://${host}${pathname}${extra} must land on /`);
+}
+
 test("//evil.example/x with a literal dot is not an off-host redirect", () => {
   expectBlogHost(BLOG, "/blog//evil.example/x");
   expectBlogHost(APEX, "/blog///evil.example");
@@ -144,63 +149,124 @@ test("//evil.example/x with a literal dot is not an off-host redirect", () => {
 // %2E is the same host once Location is resolved.
 
 test("leading //evil.example/x keeps the blog host", () => {
-  expectBlogHost(BLOG, "/blog//evil%2Eexample/x");
-  expectBlogHost(APEX, "/blog//evil%2Eexample/x");
+  expectIndex(BLOG, "/blog//evil%2Eexample/x");
+  expectIndex(APEX, "/blog//evil%2Eexample/x");
 });
 
 test("leading ///evil.example keeps the blog host", () => {
-  expectBlogHost(WWW, "/blog///evil%2Eexample");
+  expectIndex(WWW, "/blog///evil%2Eexample");
 });
 
 test("backslash /\\evil.example keeps the blog host", () => {
-  expectBlogHost(BLOG, "/blog/\\evil%2Eexample", "", "web+blog");
-  expectBlogHost(APEX, "/blog/\\evil%2Eexample", "", "web+blog");
+  expectIndex(BLOG, "/blog/\\evil%2Eexample", "", "web+blog");
+  expectIndex(APEX, "/blog/\\evil%2Eexample", "", "web+blog");
 });
 
 test("backslash /\\\\evil.example keeps the blog host", () => {
-  expectBlogHost(BLOG, "/blog/\\\\evil%2Eexample", "", "web+blog");
+  expectIndex(BLOG, "/blog/\\\\evil%2Eexample", "", "web+blog");
 });
 
 test("backslash \\/evil.example keeps the blog host", () => {
   // https parsing maps this to a leading "//" before proxy runs.
-  expectBlogHost(BLOG, "/blog\\/evil%2Eexample");
-  expectBlogHost(APEX, "/blog\\/evil%2Eexample");
+  expectIndex(BLOG, "/blog\\/evil%2Eexample");
+  expectIndex(APEX, "/blog\\/evil%2Eexample");
   // A non-special scheme keeps the backslash. "/blog" + "\\/" does not
   // match the "/blog/" redirect, so it must not leave the host either.
   expectBlogHost(BLOG, "/blog\\/evil%2Eexample", "", "web+blog");
 });
 
 test("mixed /\\/ keeps the blog host", () => {
-  expectBlogHost(BLOG, "/blog/\\/evil%2Eexample", "", "web+blog");
-  expectBlogHost(APEX, "/blog/\\/\\evil%2Eexample", "", "web+blog");
+  expectIndex(BLOG, "/blog/\\/evil%2Eexample", "", "web+blog");
+  expectIndex(APEX, "/blog/\\/\\evil%2Eexample", "", "web+blog");
 });
 
 test("@ userinfo //user@evil.example keeps the blog host", () => {
-  expectBlogHost(BLOG, "/blog//user@evil%2Eexample");
-  expectBlogHost(APEX, "/blog//user:pw@evil%2Eexample/x");
+  expectIndex(BLOG, "/blog//user@evil%2Eexample");
+  expectIndex(APEX, "/blog//user:pw@evil%2Eexample/x");
 });
 
 test("@ userinfo with a backslash keeps the blog host", () => {
-  expectBlogHost(BLOG, "/blog/\\user@evil%2Eexample", "", "web+blog");
-  expectBlogHost(APEX, "/blog/\\\\user@evil%2Eexample", "", "web+blog");
+  expectIndex(BLOG, "/blog/\\user@evil%2Eexample", "", "web+blog");
+  expectIndex(APEX, "/blog/\\\\user@evil%2Eexample", "", "web+blog");
 });
 
 test("tab before a second slash keeps the blog host", () => {
-  expectBlogHost(BLOG, "/blog/\t/evil%2Eexample/x");
-  expectBlogHost(APEX, "/blog/\t/evil%2Eexample");
+  expectIndex(BLOG, "/blog/\t/evil%2Eexample/x");
+  expectIndex(APEX, "/blog/\t/evil%2Eexample");
 });
 
 test("newline before slashes keeps the blog host", () => {
-  expectBlogHost(BLOG, "/blog/\n//evil%2Eexample");
-  expectBlogHost(WWW, "/blog/\n/evil%2Eexample/x");
+  expectIndex(BLOG, "/blog/\n//evil%2Eexample");
+  expectIndex(WWW, "/blog/\n/evil%2Eexample/x");
 });
 
 test("query and fragment on //evil.example keep the blog host", () => {
-  expectBlogHost(BLOG, "/blog//evil%2Eexample/x", "?q=1#section");
-  expectBlogHost(APEX, "/blog//evil%2Eexample/x", "?next=1#@blog.fieldsintelligence.com");
+  expectIndex(BLOG, "/blog//evil%2Eexample/x", "?q=1#section");
+  expectIndex(APEX, "/blog//evil%2Eexample/x", "?next=1#@blog.fieldsintelligence.com");
 });
 
 test("query and fragment on a backslash path keep the blog host", () => {
-  expectBlogHost(BLOG, "/blog/\\evil%2Eexample", "?q=1#h", "web+blog");
-  expectBlogHost(APEX, "/blog/\\\\evil%2Eexample", "?q=1#frag", "web+blog");
+  expectIndex(BLOG, "/blog/\\evil%2Eexample", "?q=1#h", "web+blog");
+  expectIndex(APEX, "/blog/\\\\evil%2Eexample", "?q=1#frag", "web+blog");
+});
+
+function expectNoOffHost(host: string, pathname: string): void {
+  const label = `https://${host}${pathname}`;
+  const response = proxyFor(host, pathname);
+  const location = response.headers.get("location");
+  if (location != null) {
+    const dest = new URL(location);
+    assert.equal(dest.host, BLOG, `${label}: Location host ${dest.host} is not the blog host`);
+    assert.notEqual(dest.hostname, "evil.example", label);
+  }
+  const rewrite = response.headers.get("x-middleware-rewrite");
+  if (rewrite != null) {
+    const dest = new URL(rewrite);
+    assert.equal(dest.hostname === host || dest.host === BLOG || dest.hostname === APEX || dest.hostname === WWW, true, label);
+  }
+}
+
+test("an absolute URL in the path stays on the blog host", () => {
+  expectNoOffHost(BLOG, "/blog/https://evil.example/x");
+  expectNoOffHost(APEX, "/blog/https://evil.example");
+});
+
+test("%2e%2e stays on the blog host", () => {
+  expectNoOffHost(BLOG, "/blog/%2e%2e");
+  expectNoOffHost(APEX, "/blog/%2e%2e/%2e%2e/secret");
+  expectNoOffHost(WWW, "/blog/%2E%2E/x");
+});
+
+test("/BLOG is not treated as /blog", () => {
+  for (const host of [BLOG, APEX, WWW, "localhost"]) {
+    const response = proxyFor(host, "/BLOG");
+    assert.equal(response.headers.get("location"), null, host);
+    assert.equal(response.status, 200, host);
+  }
+});
+
+test("two-hop /blog/blog/x stays on the blog host", () => {
+  const dest = expectRedirect(BLOG, "/blog/blog/x");
+  assert.equal(dest.pathname, "/blog/x");
+  const apex = expectRedirect(APEX, "/blog/blog/x");
+  assert.equal(apex.pathname, "/blog/x");
+  const second = expectRedirect(BLOG, "/blog/x");
+  assert.equal(second.pathname, "/x");
+});
+
+test("x-forwarded-host is ignored when classifying the request host", () => {
+  const request = new NextRequest("https://localhost/blog/hello-world", {
+    headers: { host: "localhost", "x-forwarded-host": BLOG },
+  });
+  const response = proxy(request);
+  assert.equal(response.headers.get("location"), null);
+  assert.equal(response.status, 200);
+
+  const apex = new NextRequest(`https://${APEX}/blog/hello-world`, {
+    headers: { host: APEX, "x-forwarded-host": "evil.example" },
+  });
+  const redirected = proxy(apex);
+  const location = redirected.headers.get("location");
+  assert.ok(location, "apex host must still redirect");
+  assert.equal(new URL(location).host, BLOG);
 });

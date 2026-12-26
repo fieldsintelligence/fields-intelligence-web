@@ -5,16 +5,8 @@ import { join } from "node:path";
 import { test } from "node:test";
 // @ts-ignore -- untyped .mjs test helper
 import { ROOT, bodyBlocksOf, decodeEntities, figuresOf, importRepo, renderPost, textOf } from "./support/blog-render.mjs";
-
-// "A Backdoor for the Price of Lunch" (PR #40).
-// Text ships verbatim from the source draft. src/fixtures/backdoor-post-draft-marketing.md
-// is that draft (sha256 e7650bd7616da8d596c6638c40e8f684bfee20631a957b227935dad14bd9230d)
-// with only its author comment line removed (it held a local file path).
-// src/fixtures/backdoor-post-draft-moved.md is the same text with one block moved: the
-// trigger figure sits directly under "How we contain it".
-// src/fixtures/backdoor-post-draft.md is the current draft: the moved text with the
-// door section replaced by Marketing's rewrite, heading renamed to "Protection on
-// both sides" (PR #40). Figures ship byte-for-byte.
+// @ts-ignore -- untyped .mjs test helper
+import { wordingGuardHits } from "./support/blog-wording-guard.mjs";
 
 const FIXTURE = readFileSync(join(ROOT, "src", "fixtures", "backdoor-post-draft.md"), "utf8");
 const MARKETING_DRAFT = readFileSync(join(ROOT, "src", "fixtures", "backdoor-post-draft-marketing.md"), "utf8");
@@ -23,7 +15,6 @@ const MOVED_DRAFT = readFileSync(join(ROOT, "src", "fixtures", "backdoor-post-dr
 const MOVED_DRAFT_SHA256 = "b2ffbe1f2b7244610ce872677107ba51e7637e861f827ef81120de79200be375";
 const TITLE = "A Backdoor for the Price of Lunch";
 const SLUG = "a-backdoor-for-the-price-of-lunch";
-// Publish date = go-live date. Must equal the actual release day (PR #40).
 const DATE = "2026-10-21";
 const DATE_DISPLAY = "October 21, 2026";
 const CONTENT = join(ROOT, "content", "blog", `${SLUG}.md`);
@@ -111,30 +102,8 @@ function slugify(title: string): string {
     .replace(/\s+/g, "-");
 }
 
-/**
- * Inside-information guard (PR #40, spec point 6): no issue references, no
- * status words, no dates other than the post's own publish date.
- */
 function insideInfoHits(text: string): string[] {
-  const hits: string[] = [];
-  const allowed = text.split(DATE).join(" ").split(DATE_DISPLAY).join(" ");
-  const rules: [string, RegExp][] = [
-    ["issue-ref", /#\d+/g],
-    ["issue-link", /github\.com\/[^\s"')]*\/(issues|pull)\b/gi],
-    ["status-word", /\b(live|rolling out|planned|pilot|shipped|coming soon|beta|in progress|roadmap|currently|Q[1-4])\b/gi],
-    ["iso-date", /\b\d{4}-\d{2}-\d{2}\b/g],
-    ["numeric-date", /\b\d{1,2}\/\d{1,2}\/\d{2,4}\b/g],
-    ["month-name", /\b(January|February|March|April|May|June|July|August|September|October|November|December)\b/g],
-    ["month-abbrev", /\b(Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)\.?\s+\d{1,2}\b/g],
-    ["year", /\b(19|20)\d{2}\b/g],
-  ];
-  for (const [rule, re] of rules) {
-    for (const match of allowed.matchAll(re)) {
-      const start = Math.max(0, (match.index ?? 0) - 40);
-      hits.push(`${rule}: "${match[0]}" in …${allowed.slice(start, (match.index ?? 0) + match[0].length + 40)}…`);
-    }
-  }
-  return hits;
+  return wordingGuardHits(text, { date: DATE, dateDisplay: DATE_DISPLAY });
 }
 
 test("guard catches what it should and allows the post's own date", () => {
@@ -165,7 +134,6 @@ test("guard catches what it should and allows the post's own date", () => {
     assert.ok(insideInfoHits(bad).length > 0, `guard missed: ${bad}`);
   }
   assert.deepEqual(insideInfoHits("This attack lived in an add-on. Qwen2.5-7B, 50 of 50, $8, status/2108071329790370027"), []);
-  // "today" is not a status word: it appears in ordinary sentences (PR #40).
   assert.deepEqual(insideInfoHits("Nobody can today. The alphabet, betas aside, Q5 and Q10."), []);
 });
 
@@ -186,8 +154,6 @@ test("content file: frontmatter, and the draft body verbatim", () => {
     match[1],
     [`title: "${TITLE}"`, `date: ${DATE}`, `description: "${firstSentence()}"`].join("\n"),
   );
-  // Body = draft without its H1 (the title renders from frontmatter), image file
-  // names mapped to their served paths. Nothing else changes.
   let body = FIXTURE.replace(/^# .*\n\n/, "");
   for (const [file, { src }] of Object.entries(IMAGES)) {
     body = body.split(`](${file})`).join(`](${src})`);
@@ -313,7 +279,6 @@ const NEXT_HEADING = "Five questions to ask any AI vendor";
 const HOW_IT_WORKS_URL = "https://fieldsintelligence.com/how-it-works";
 const ARCHITECTURE_SRC = "/assets/architecture-ribbons-reviewed.png";
 
-/** Marketing's rewrite of the door section, as markdown, heading renamed (PR #40). */
 const DOOR_SECTION = [
   `## ${DOOR_HEADING}`,
   "",
@@ -390,8 +355,6 @@ test("fixture differs from the moved draft only by the door section swap", () =>
   };
   const was = split(MOVED_DRAFT, OLD_DOOR_HEADING);
   const now = split(FIXTURE, DOOR_HEADING);
-  // #46 changes only the open-weight wording, which sits before this section.
-  // Do not re-pin the moved draft. Treat those replacements as the only allowed diff.
   const openWeight = (text: string) =>
     text.split("open AI model").join("open-weight AI model").split("open model").join("open-weight model");
   assert.equal(

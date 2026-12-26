@@ -7,7 +7,7 @@ type ShownPost = Pick<Post, "slug" | "title" | "date" | "description" | "canonic
  * build time, as text only, then links to the blog index. Throws
  * NoBlogPostsError (via newestPost) when there are no posts.
  */
-export function ZeroRetention({ posts }: { posts?: readonly ShownPost[] } = {}) {
+export function BlogSection({ posts }: { posts?: readonly ShownPost[] } = {}) {
   const post = newestPost(posts ?? getPosts());
 
   return (

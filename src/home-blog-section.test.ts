@@ -119,7 +119,7 @@ function idCount(html: string): number {
 
 function sectionSources(): string[] {
   const rels = new Set<string>();
-  if (existsSync(join(ROOT, "components", "ZeroRetention.tsx"))) rels.add("components/ZeroRetention.tsx");
+  if (existsSync(join(ROOT, "components", "BlogSection.tsx"))) rels.add("components/BlogSection.tsx");
   if (existsSync(join(ROOT, "app", "page.tsx"))) rels.add("app/page.tsx");
   for (const dir of ["app", "components", "src/components"]) {
     for (const abs of filesUnder(join(ROOT, dir))) {
@@ -155,8 +155,8 @@ async function renderWithPosts(posts: FixturePost[]): Promise<string> {
       }
     }
   }
-  const mod = await importRepo("components/ZeroRetention.tsx");
-  return renderToStaticMarkup(React.createElement(mod.ZeroRetention, { posts }));
+  const mod = await importRepo("components/BlogSection.tsx");
+  return renderToStaticMarkup(React.createElement(mod.BlogSection, { posts }));
 }
 
 function outsidePostLinks(html: string): string[] {
@@ -168,6 +168,15 @@ function outsidePostLinks(html: string): string[] {
   }
   return problems;
 }
+
+test("homepage Blog section lives in components/BlogSection.tsx", () => {
+  assert.equal(existsSync(join(ROOT, "components", "BlogSection.tsx")), true, "components/BlogSection.tsx is missing");
+  assert.equal(existsSync(join(ROOT, "components", "ZeroRetention.tsx")), false, "components/ZeroRetention.tsx must be renamed");
+  const src = read("components/BlogSection.tsx");
+  assert.match(src, /export function BlogSection\b/);
+  assert.equal(src.includes("ZeroRetention"), false);
+  assert.match(read("app/page.tsx"), /import \{ BlogSection \} from "@\/components\/BlogSection"/);
+});
 
 test("newestPost returns the newer post, and adding a newer post switches the result", async () => {
   const blog = await importRepo("lib/blog.ts");
@@ -305,10 +314,10 @@ test("blog section's last link is Check the blog → to the blog index", async (
   assert.deepEqual(problems, []);
 });
 
-test("ZeroRetention static content is gone", async () => {
+test("BlogSection static content is gone", async () => {
   const problems: string[] = [];
   const note = (label: string, text: string) => {
-    if (text.includes(STATIC_PARAGRAPH)) problems.push(`${label} still has the ZeroRetention paragraph`);
+    if (text.includes(STATIC_PARAGRAPH)) problems.push(`${label} still has the static Blog section paragraph`);
     if (text.includes(STATIC_LINK)) problems.push(`${label} still has ${JSON.stringify(STATIC_LINK)}`);
   };
   for (const dir of ["app", "components"]) {

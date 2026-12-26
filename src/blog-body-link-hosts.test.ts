@@ -80,7 +80,7 @@ test("body links: allowed hosts render as links with the parsed URL as href", as
     );
     assert.deepEqual(
       parseInlines(`see ${raw} now`),
-      [{ type: "text", value: "see " }, { type: "link", value: raw, href }, { type: "text", value: " now" }],
+      [{ type: "text", value: "see " }, { type: "link", value: href, href }, { type: "text", value: " now" }],
       `bare ${raw}`,
     );
   }
@@ -90,6 +90,53 @@ test("body links: same-site paths are unaffected", async () => {
   const { parseInlines } = await parser();
   for (const href of ["/", "/blog", "/how-it-works"]) {
     assert.deepEqual(parseInlines(`[go](${href})`), [{ type: "link", value: "go", href }], href);
+  }
+});
+
+test("body links: mixed-case javascript and data schemes are rejected", async () => {
+  const { parseInlines, checkBodyHref } = await parser();
+  for (const href of ["JavaScript:alert(1)", "JAVASCRIPT:alert(1)", "DATA:text/html,hi", "Data:text/html,hi"]) {
+    assert.equal(checkBodyHref(href), null, href);
+    const nodes = parseInlines(`[go](${href})`);
+    assert.equal(nodes.some((node: { type: string }) => node.type === "link"), false, href);
+  }
+});
+
+test("body links: entity-encoded hrefs are rejected", async () => {
+  const { parseInlines, checkBodyHref } = await parser();
+  for (const href of [
+    "javascript&#58;alert(1)",
+    "javascript&#x3a;alert(1)",
+    "https&#58;//fieldsintelligence.com/",
+    "https://fieldsintelligence.com/&#x2f;how-it-works",
+    "&#106;avascript:alert(1)",
+  ]) {
+    assert.equal(checkBodyHref(href), null, href);
+    const nodes = parseInlines(`[go](${href})`);
+    assert.equal(nodes.some((node: { type: string }) => node.type === "link"), false, href);
+  }
+});
+
+test("body links: Unicode lookalike hosts are rejected", async () => {
+  const { parseInlines, checkBodyHref } = await parser();
+  for (const href of [
+    "https://ｘ.com/",
+    "https://ｘ.com/status/1",
+    "https://fieldsintelligence\u00ad.com/",
+    "https://developers\u00ad.openai.com/api",
+    "https://ｘ.com.evil.com/",
+  ]) {
+    assert.equal(checkBodyHref(href), null, href);
+    assert.deepEqual(parseInlines(`see [the guide](${href}) now`), [{ type: "text", value: "see the guide now" }], href);
+    const bare = `see ${href} now`;
+    assert.deepEqual(parseInlines(bare), [{ type: "text", value: bare }], href);
+  }
+});
+
+test("body links: same-site paths reject control characters", async () => {
+  const { parseInlines } = await parser();
+  for (const href of ["/blog\u0000x", "/blog\u0001x", "/how-it-works\u001f", "/blog\u007f", "/\u0000", "/blog/\u007f"]) {
+    assert.deepEqual(parseInlines(`[go](${href})`), [{ type: "text", value: "go" }], JSON.stringify(href));
   }
 });
 
