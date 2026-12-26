@@ -70,10 +70,6 @@ export const metadata: Metadata = {
     title: "Fields Intelligence · Sovereign AI for NPI",
     description: site.description,
   },
-  robots: {
-    index: true,
-    follow: true,
-  },
   icons: {
     icon: [
       { url: "/favicon.ico" },

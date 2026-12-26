@@ -35,7 +35,9 @@ test("Fig. 3 PNG is Marketing's v3 export, byte for byte", () => {
 
 test('header nav "How it works" links to ${site.url}/#sovereign', () => {
   const source = readFileSync(join(ROOT, "lib", "site.ts"), "utf8");
-  const items = [...source.matchAll(/\{\s*href:\s*([^,\n]+),\s*label:\s*"How it works"\s*\}/g)];
+  const nav = source.match(/export const nav = \[([\s\S]*?)\] as const;/);
+  assert.ok(nav, "lib/site.ts nav array not found");
+  const items = [...nav[1].matchAll(/\{\s*href:\s*([^,\n]+),\s*label:\s*"How it works"\s*\}/g)];
   assert.equal(items.length, 1, 'expected exactly one "How it works" nav item');
   assert.equal(items[0]?.[1].trim(), "`${site.url}/#sovereign`");
 });

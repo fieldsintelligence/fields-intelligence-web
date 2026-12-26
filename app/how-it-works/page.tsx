@@ -55,6 +55,10 @@ export const metadata: Metadata = {
     title: "How it works · Fields Intelligence",
     description: DESCRIPTION,
   },
+  robots: {
+    index: true,
+    follow: true,
+  },
 };
 
 export default function HowItWorksPage() {

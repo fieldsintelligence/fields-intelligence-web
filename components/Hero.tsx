@@ -30,12 +30,12 @@ export function Hero() {
             >
               Request a pilot
             </Link>
-            <Link
-              href="/#sovereign"
+            <a
+              href={`${site.url}/#sovereign`}
               className="inline-flex items-center justify-center rounded-lg border border-line bg-cream px-5 py-3 text-base font-medium text-navy transition-colors hover:border-navy/25 hover:bg-paper"
             >
               See how it works
-            </Link>
+            </a>
           </div>
           <p className="mt-5 text-sm text-slate">
             Pilots run 30–60 days. You keep the files. Human sign-off stays in

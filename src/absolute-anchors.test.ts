@@ -76,8 +76,12 @@ function navHrefs(): string[] {
 }
 
 function footerHrefs(): string[] {
-  const src = read("components/Footer.tsx");
-  return [...src.matchAll(/href=("[^"]*"|\{`[^`]*`\})/g)].map((m) => resolveExpr(m[1]));
+  const src = read("lib/site.ts");
+  const match = src.match(/export const footerNav = \[([\s\S]*?)\] as const;/);
+  assert.ok(match, "lib/site.ts footerNav array not found");
+  return [...match[1].matchAll(/href:\s*("[^"]*"|`[^`]*`|site\.blogUrl)/g)].map((m) =>
+    m[1] === "site.blogUrl" ? "https://blog.fieldsintelligence.com" : resolveExpr(m[1]),
+  );
 }
 
 function intro(text: string): string {

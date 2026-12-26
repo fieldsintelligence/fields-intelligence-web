@@ -22,9 +22,9 @@ const SECTION_TABS: ReadonlyArray<readonly [string, string]> = [
 ];
 
 const FOOTER_UNCHANGED: ReadonlyArray<readonly [string, string]> = [
-  ["/how-it-works", "How it works"],
-  ["/blog", "Blog"],
-  ["/contact", "Contact"],
+  ["https://fieldsintelligence.com/how-it-works", "How it works"],
+  ["https://blog.fieldsintelligence.com", "Blog"],
+  ["https://fieldsintelligence.com/contact", "Contact"],
 ];
 
 const TRUST_STRINGS = [
@@ -86,7 +86,9 @@ const skipWithoutBuild = !HAS_BUILD && !IN_CI && "no .next build output (run `np
 
 test("header How it works is ${site.url}/#sovereign, not the request", () => {
   const site = read("lib/site.ts");
-  const items = [...site.matchAll(/\{\s*href:\s*([^,\n]+),\s*label:\s*"How it works"\s*\}/g)];
+  const nav = site.match(/export const nav = \[([\s\S]*?)\] as const;/);
+  assert.ok(nav, "lib/site.ts nav array not found");
+  const items = [...nav[1].matchAll(/\{\s*href:\s*([^,\n]+),\s*label:\s*"How it works"\s*\}/g)];
   assert.equal(items.length, 1);
   assert.equal(items[0]?.[1].trim(), HOW_EXPR);
   assert.ok(
@@ -113,25 +115,34 @@ test("guard: other header section tabs are ${site.url} anchors", () => {
 });
 
 test("footer Trust boundary label and href are ${site.url}/#sovereign", () => {
-  const footer = read("components/Footer.tsx");
-  const match = footer.match(
-    /<Link\s+href=(\{`\$\{site\.url\}\/#sovereign`\}|"[^"]*"|\{[^}]+\})[^>]*>\s*Trust boundary\s*<\/Link>/,
+  const site = read("lib/site.ts");
+  const footerNav = site.match(/export const footerNav = \[([\s\S]*?)\] as const;/);
+  assert.ok(footerNav, "lib/site.ts footerNav array not found");
+  const match = footerNav[1].match(
+    /\{\s*href:\s*(`\$\{site\.url\}\/#sovereign`|"[^"]*"|[^,]+),\s*label:\s*"Trust boundary"\s*\}/,
   );
   assert.ok(match, "footer is missing a link labelled exactly Trust boundary");
-  assert.equal(match[1], "{`${site.url}/#sovereign`}");
+  assert.equal(match[1], "`${site.url}/#sovereign`");
+  assert.match(read("components/Footer.tsx"), /\bfooterNav\b/, "Footer does not render footerNav");
 });
 
 test("guard: other footer links stay as on main", () => {
-  const footer = read("components/Footer.tsx");
+  const site = read("lib/site.ts");
+  const footerNav = site.match(/export const footerNav = \[([\s\S]*?)\] as const;/);
+  assert.ok(footerNav, "lib/site.ts footerNav array not found");
   assert.match(
-    footer,
-    /<Link\s+href=\{`\$\{site\.url\}\/#use-cases`\}[^>]*>\s*Industry fit\s*<\/Link>/,
+    footerNav[1],
+    /\{\s*href:\s*`\$\{site\.url\}\/#use-cases`,\s*label:\s*"Industry fit"\s*\}/,
     "footer Industry fit is not ${site.url}/#use-cases",
   );
-  const labelled = [...footer.matchAll(/<Link\s+href="([^"]*)"[^>]*>\s*([^<]*?)\s*<\/Link>/g)]
-    .map((match) => [match[1], match[2].trim()] as const)
-    .filter(([, text]) => text.length > 0 && text !== "Trust boundary");
+  const labelled = [...footerNav[1].matchAll(/\{\s*href:\s*("[^"]*"|`[^`]*`|site\.blogUrl),\s*label:\s*"([^"]*)"\s*\}/g)]
+    .map((match) => {
+      const href = match[1] === "site.blogUrl" ? "https://blog.fieldsintelligence.com" : match[1].replace(/^`|`$/g, "").replace("${site.url}", "https://fieldsintelligence.com");
+      return [href, match[2]] as const;
+    })
+    .filter(([, text]) => text.length > 0 && text !== "Trust boundary" && text !== "Industry fit");
   assert.deepEqual(labelled, FOOTER_UNCHANGED.map((pair) => [pair[0], pair[1]]));
+  assert.match(read("components/Footer.tsx"), /\bfooterNav\b/, "Footer does not render footerNav");
 });
 
 test("isAbsoluteHref is https-only", () => {
@@ -192,7 +203,7 @@ test(
       assert.equal(trust[0]?.href, APEX, abs);
       const footerHow = footerLinks.filter((link) => link.text === "How it works");
       assert.equal(footerHow.length, 1, abs);
-      assert.equal(footerHow[0]?.href, "/how-it-works", abs);
+      assert.equal(footerHow[0]?.href, "https://fieldsintelligence.com/how-it-works", abs);
     }
   },
 );

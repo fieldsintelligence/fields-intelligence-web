@@ -108,9 +108,11 @@ test("served diagram is byte-identical to the approved file", () => {
 });
 
 test("footer links to /how-it-works exactly once", () => {
+  const site = readFileSync(join(ROOT, "lib", "site.ts"), "utf8");
   const footer = readFileSync(join(ROOT, "components", "Footer.tsx"), "utf8");
-  assert.equal(footer.match(/href="\/how-it-works"/g)?.length ?? 0, 1);
-  assert.ok(footer.includes("How it works"), "footer link label missing");
+  assert.equal(site.match(/\$\{site\.url\}\/how-it-works/g)?.length ?? 0, 1);
+  assert.match(footer, /\bfooterNav\b/, "Footer does not render footerNav");
+  assert.ok(site.includes("How it works"), "footer link label missing");
 });
 
 test("sitemap lists /how-it-works", () => {

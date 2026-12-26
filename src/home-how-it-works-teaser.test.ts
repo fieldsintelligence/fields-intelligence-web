@@ -50,7 +50,10 @@ test("homepage renders the teaser and not the trust diagram", () => {
 });
 
 test("hero still links to /#sovereign", () => {
-  assert.ok(read("components/Hero.tsx").includes('href="/#sovereign"'), "hero link changed");
+  assert.ok(
+    read("components/Hero.tsx").includes("`${site.url}/#sovereign`"),
+    "hero link changed",
+  );
 });
 
 test("teaser is heading, verbatim body, the link, then the linked thumbnail, in that order", () => {
@@ -151,7 +154,7 @@ test("old teaser link text is gone from app/ and components/", () => {
 
 test("hero button \"See how it works\" is unchanged", () => {
   const hero = read("components/Hero.tsx");
-  const buttons = [...hero.matchAll(/<Link\s+href="\/#sovereign"[^>]*>\s*([^<]*?)\s*<\/Link>/g)].map((m) => m[1]);
+  const buttons = [...hero.matchAll(/<a\s+href=\{`\$\{site\.url\}\/#sovereign`\}[^>]*>\s*([^<]*?)\s*<\/a>/g)].map((m) => m[1]);
   assert.deepEqual(buttons, [HERO_BUTTON_TEXT], "hero must keep exactly one #sovereign button reading \"See how it works\"");
 });
 
@@ -179,7 +182,9 @@ test("architecture PNG is unchanged", () => {
 });
 
 test('header nav "How it works" is ${site.url}/#sovereign', () => {
-  const items = [...read("lib/site.ts").matchAll(/\{\s*href:\s*([^,\n]+),\s*label:\s*"How it works"\s*\}/g)];
+  const nav = read("lib/site.ts").match(/export const nav = \[([\s\S]*?)\] as const;/);
+  assert.ok(nav, "lib/site.ts nav array not found");
+  const items = [...nav[1].matchAll(/\{\s*href:\s*([^,\n]+),\s*label:\s*"How it works"\s*\}/g)];
   assert.equal(items.length, 1);
   assert.equal(items[0]?.[1].trim(), "`${site.url}/#sovereign`");
 });

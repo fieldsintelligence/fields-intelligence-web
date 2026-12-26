@@ -14,6 +14,10 @@ export const metadata: Metadata = {
     url: blogIndexUrl,
     type: "website",
   },
+  robots: {
+    index: true,
+    follow: true,
+  },
 };
 
 export default function BlogIndexPage() {
