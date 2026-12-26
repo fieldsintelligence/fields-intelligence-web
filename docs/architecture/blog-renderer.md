@@ -165,8 +165,8 @@ branch (`[text](href)`) and the bare-link branch (`https://…` in running text)
 check; neither renders an `<a>` without it.
 
 1. A same-site path (`/…`) passes if it does not start with `//` or `/\` and holds no
-   backslash or whitespace (PR #40). Everything else is an external link and runs steps 2–7.
-2. The raw href must not contain whitespace or control characters.
+   backslash, whitespace, or control characters (`\x00-\x1f`, `\x7f`). Everything else is an external link and runs steps 2–7.
+2. The raw href must not contain whitespace, control characters, non-ASCII characters, or HTML entities.
 3. `new URL(raw)` with no base must succeed.
 4. `url.protocol === "https:"`. `http://developers.openai.com/` fails.
 5. `url.username === ""` and `url.password === ""`. `https://user:pw@developers.openai.com/`
@@ -180,7 +180,7 @@ check; neither renders an `<a>` without it.
 
 On failure the link text renders as plain text (a bare link stays its literal text); the build
 does not fail, matching the existing rule for non-https links. On success the rendered `href` is
-the serialized `url.href`.
+the serialized `url.href`. A bare link also uses that serialized URL as its visible text.
 
 `BODY_LINK_HOSTS` is a repo constant; **adding a host is a spec change.** Current entries:
 `fieldsintelligence.com`, `developers.openai.com`, `x.com` and `projectdiscovery.io` (the hosts

@@ -12,7 +12,7 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const read = (rel: string): string => readFileSync(join(ROOT, rel), "utf8");
 
 const APEX = "https://fieldsintelligence.com";
-const SECTION_COMPONENTS = ["Hero", "Problem", "HowItWorksTeaser", "UseCases", "ZeroRetention", "Founder"];
+const SECTION_COMPONENTS = ["Hero", "Problem", "HowItWorksTeaser", "UseCases", "BlogSection", "Founder"];
 const SECTION_IDS = ["problem", "sovereign", "use-cases", "blog", "founder"];
 
 const NAV_SOURCE: ReadonlyArray<readonly [string, string]> = [

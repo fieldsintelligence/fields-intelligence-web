@@ -124,6 +124,8 @@ export function checkExternalHref(
   const fail = (reason: string): ExternalHrefResult => ({ ok: false, reason });
   // The URL parser silently strips tabs and newlines, so check the raw text first.
   if (/[\s\u0000-\u001f\u007f]/.test(raw)) return fail("contains whitespace or control characters");
+  if (/[^\x21-\x7e]/.test(raw)) return fail("must be printable ASCII");
+  if (/&#|&[a-zA-Z][a-zA-Z0-9]*;/.test(raw)) return fail("must not contain HTML entities");
   let url: URL;
   try {
     url = new URL(raw);
@@ -148,7 +150,7 @@ export function checkBodyHref(raw: string): string | null {
  * a same-site path may not start with "//" or "/\\" and holds no backslash (PR #40).
  */
 function safeHref(href: string): string | null {
-  if (/^\/(?![\/\\])[^\s\\]*$/.test(href)) return href;
+  if (/^\/(?![\/\\])[^\u0000-\u001f\u007f\s\\]*$/.test(href)) return href;
   return checkBodyHref(href);
 }
 
@@ -175,7 +177,7 @@ export function parseInlines(input: string): InlineNode[] {
     } else {
       // Bare link: same exact-host check as a markdown link (PR #43).
       const href = checkBodyHref(match[0]);
-      if (href !== null) nodes.push({ type: "link", href, value: match[0] });
+      if (href !== null) nodes.push({ type: "link", href, value: href });
       else pushText(match[0]);
     }
     last = index + match[0].length;

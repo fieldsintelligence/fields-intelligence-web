@@ -239,7 +239,7 @@ test("no raw HTML: comments are stripped, other tags render as literal text", as
 test("local hrefs: protocol-relative and backslash paths render as text, not links", async () => {
   const { parseInlines } = await blogParse();
   // Browsers treat "/\\host" like "//host", an off-site link (PR #40).
-  for (const href of ["//x", "/\\x", "/\\evil.example", "//evil.example/path", "/ok\\x"]) {
+  for (const href of ["//x", "/\\x", "/\\evil.example", "//evil.example/path", "/ok\\x", "/blog\u0000x", "/ok\u007f"]) {
     const nodes = parseInlines(`[go](${href})`);
     assert.deepEqual(nodes, [{ type: "text", value: "go" }], `link rendered for ${href}`);
     const html = await renderBlocks([{ kind: "paragraph", text: nodes }]);

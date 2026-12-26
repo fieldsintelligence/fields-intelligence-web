@@ -19,6 +19,18 @@ export type {
 const BLOG_DIR = path.join(process.cwd(), "content/blog");
 const PUBLIC_DIR = path.join(process.cwd(), "public");
 
+export const BLOG_SLUG_PATTERN = /^[a-z0-9]+(-[a-z0-9]+)*$/;
+
+export function isValidBlogSlug(slug: string): boolean {
+  return BLOG_SLUG_PATTERN.test(slug);
+}
+
+export function assertValidBlogSlug(slug: string): void {
+  if (!isValidBlogSlug(slug)) {
+    throw new Error(`Blog post slug ${JSON.stringify(slug)} is invalid.`);
+  }
+}
+
 export const blogIndexUrl = site.blogUrl;
 
 export function postCanonicalUrl(slug: string): string {
@@ -36,6 +48,7 @@ export type Post = {
 
 function readPost(filePath: string): Post {
   const slug = path.basename(filePath, ".md");
+  assertValidBlogSlug(slug);
   const raw = fs.readFileSync(filePath, "utf8");
   const { data, body } = parseFrontmatter(raw);
   const title = data.title;

@@ -168,9 +168,9 @@ test("guard: Hero no-logs line is unchanged", () => {
   assert.ok(read("components/Hero.tsx").includes(HERO_NO_LOGS));
 });
 
-test("ZeroRetention static copy is gone from the homepage section", () => {
-  const src = read("components/ZeroRetention.tsx");
-  assert.equal(src.includes(ZERO_RETENTION), false, "ZeroRetention static paragraph is still in the homepage Blog section");
+test("BlogSection static copy is gone from the homepage section", () => {
+  const src = read("components/BlogSection.tsx");
+  assert.equal(src.includes(ZERO_RETENTION), false, "static paragraph is still in the homepage Blog section");
   assert.equal(src.includes("Read the post \u2192"), false, 'static "Read the post →" link is still in the homepage Blog section');
 });
 

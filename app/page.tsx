@@ -4,7 +4,7 @@ import { Hero } from "@/components/Hero";
 import { HowItWorksTeaser } from "@/components/HowItWorksTeaser";
 import { Problem } from "@/components/Problem";
 import { UseCases } from "@/components/UseCases";
-import { ZeroRetention } from "@/components/ZeroRetention";
+import { BlogSection } from "@/components/BlogSection";
 
 export const metadata: Metadata = {
   robots: {
@@ -20,7 +20,7 @@ export default function Home() {
       <Problem />
       <HowItWorksTeaser />
       <UseCases />
-      <ZeroRetention />
+      <BlogSection />
       <Founder />
     </>
   );

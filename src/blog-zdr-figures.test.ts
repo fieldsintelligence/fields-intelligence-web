@@ -4,10 +4,6 @@ import { test } from "node:test";
 // @ts-ignore -- untyped .mjs test helper
 import { attr, bodyBlocksOf, decodeEntities, figuresOf, renderPost, textOf } from "./support/blog-render.mjs";
 
-// Pin of the ZDR post's rendered output, written before the blog renderer
-// rewrite and the switch to plain <img> (PR #40, spec point 5). It must pass
-// unchanged on every commit of that work.
-
 const SLUG = "zero-retention-isnt-zero-if-someone-still-reads-your-prompts-for-safety";
 
 const SOURCE_URL = "https://developers.openai.com/api/docs/guides/private-safety-processing";
@@ -34,17 +30,11 @@ const FIGURES = [
   },
 ];
 
-// sha256 of the ZDR post's non-figure body blocks (kind + visible text), as rendered before the rewrite.
 const BODY_TEXT_SHA256 = "67fb87f816be1c406ad16728f558ab8cd6412f091039f5c388a58e5d419467c4";
 
 const CAPTION_CLASS = "mx-auto mt-4 max-w-3xl text-sm leading-relaxed text-slate";
 const LINK_CLASS = "underline decoration-brass/60 underline-offset-4 hover:decoration-brass";
 
-/**
- * Exact figcaption markup: the pre-#40 layout (bold title line, italic product
- * name, linked source, same text order), with rel="noopener noreferrer" on the
- * link (PR #43, spec point B).
- */
 function expectedCaption(want: (typeof FIGURES)[number]): string {
   const body = want.caption.startsWith("Annotated from")
     ? (() => {
@@ -84,9 +74,6 @@ test("ZDR post body text outside the figures is unchanged", async () => {
   assert.equal(digest, BODY_TEXT_SHA256);
 });
 
-// The restored caption PR #43 renders (replaces PR #40's plain-caption pin): the
-// pre-#40 caption class (not italic), a bold title line, then the caption line with
-// inline markup and the linked source. Title and caption are no longer joined with ". ".
 test("ZDR post figcaptions: exact restored structure is pinned", async () => {
   const { html } = await renderPost(SLUG);
   const captions = [...html.matchAll(/<figcaption\b([^>]*)>([\s\S]*?)<\/figcaption>/g)];
@@ -115,7 +102,6 @@ test("ZDR post links: every href in the article, in order, is pinned", async () 
   }));
   assert.deepEqual(links, [
     { href: "/blog", rel: null, text: "Blog" },
-    // Figure 1 and 2 captions link their source again (PR #43).
     { href: SOURCE_URL, rel: "noopener noreferrer", text: SOURCE_URL },
     { href: SOURCE_URL, rel: "noopener noreferrer", text: SOURCE_URL },
     { href: SOURCE_URL, rel: "noreferrer", text: "their guide" },
