@@ -25,3 +25,14 @@ export const nav = [
   { href: `${site.url}/#blog`, label: "Blog" },
   { href: `${site.url}/#founder`, label: "Founder" },
 ] as const;
+
+// Footer "On this site" links. Homepage anchors reuse the same absolute
+// site.url form as nav. Page links and the blog index are absolute so they
+// leave the blog host and skip the /blog CSP-blocked prefetch redirect.
+export const footerNav = [
+  { href: `${site.url}/#sovereign`, label: "Trust boundary" },
+  { href: `${site.url}/#use-cases`, label: "Industry fit" },
+  { href: `${site.url}/how-it-works`, label: "How it works" },
+  { href: site.blogUrl, label: "Blog" },
+  { href: `${site.url}/contact`, label: "Contact" },
+] as const;

@@ -196,12 +196,8 @@ export function UseCases() {
         </div>
       </div>
 
-      {active.id === "banking" ? (
-        <>
-          <Products />
-          <ProductDemo />
-        </>
-      ) : null}
+      <Products />
+      <ProductDemo />
     </section>
   );
 }

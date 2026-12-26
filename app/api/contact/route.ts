@@ -1,13 +1,25 @@
 import { NextResponse } from "next/server";
-import { validateContact, type ContactPayload } from "@/lib/contact";
+import { parseContactPayload, validateContact } from "@/lib/contact";
 import { site } from "@/lib/site";
 
+function badRequest(error: string, errors?: Record<string, string>) {
+  return NextResponse.json(
+    errors ? { ok: false, error, errors } : { ok: false, error },
+    { status: 400 },
+  );
+}
+
 export async function POST(request: Request) {
-  let body: ContactPayload;
+  let parsed: unknown;
   try {
-    body = (await request.json()) as ContactPayload;
+    parsed = await request.json();
   } catch {
-    return NextResponse.json({ ok: false, error: "Invalid JSON." }, { status: 400 });
+    return badRequest("Invalid JSON.");
+  }
+
+  const body = parseContactPayload(parsed);
+  if (!body) {
+    return badRequest("Invalid contact payload.");
   }
 
   if (body.website && body.website.trim().length > 0) {

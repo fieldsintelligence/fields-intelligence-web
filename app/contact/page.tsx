@@ -7,6 +7,10 @@ export const metadata: Metadata = {
   description:
     "Talk to Fields Intelligence about a 30–60 day Sovereign AI for NPI pilot. The harness runs inside your trust boundary, inference runs on Fields Intelligence infrastructure, and there are no prompt or response logs.",
   alternates: { canonical: "/contact" },
+  robots: {
+    index: true,
+    follow: true,
+  },
 };
 
 export default function ContactPage() {

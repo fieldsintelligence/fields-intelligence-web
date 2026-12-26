@@ -30,18 +30,18 @@ const NAV_BUILT: ReadonlyArray<readonly [string, string]> = [
   [`${APEX}/#founder`, "Founder"],
 ];
 const FOOTER_SOURCE: ReadonlyArray<readonly [string, string]> = [
-  ["{`${site.url}/#sovereign`}", "Trust boundary"],
-  ["{`${site.url}/#use-cases`}", "Industry fit"],
-  ['"/how-it-works"', "How it works"],
-  ['"/blog"', "Blog"],
-  ['"/contact"', "Contact"],
+  ["`${site.url}/#sovereign`", "Trust boundary"],
+  ["`${site.url}/#use-cases`", "Industry fit"],
+  ["`${site.url}/how-it-works`", "How it works"],
+  ["site.blogUrl", "Blog"],
+  ["`${site.url}/contact`", "Contact"],
 ];
 const FOOTER_BUILT: ReadonlyArray<readonly [string, string]> = [
   [`${APEX}/#sovereign`, "Trust boundary"],
   [`${APEX}/#use-cases`, "Industry fit"],
-  ["/how-it-works", "How it works"],
-  ["/blog", "Blog"],
-  ["/contact", "Contact"],
+  [`${APEX}/how-it-works`, "How it works"],
+  ["https://blog.fieldsintelligence.com", "Blog"],
+  [`${APEX}/contact`, "Contact"],
 ];
 
 const BUILT = join(ROOT, ".next", "server", "app");
@@ -99,6 +99,15 @@ function footerSiteList(src: string): string {
   return src.slice(start, end);
 }
 
+function footerNavSource(): [string, string][] {
+  const src = read("lib/site.ts");
+  const match = src.match(/export const footerNav = \[([\s\S]*?)\] as const;/);
+  assert.ok(match, "lib/site.ts footerNav array not found");
+  return [...match[1].matchAll(/\{\s*href:\s*("[^"]*"|`[^`]*`|site\.blogUrl),\s*label:\s*"([^"]*)"\s*\}/g)].map(
+    (m) => [m[1], m[2]],
+  );
+}
+
 function filesUnder(dir: string): string[] {
   if (!existsSync(dir)) return [];
   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
@@ -139,11 +148,10 @@ test("header nav is exactly the five tabs, labels, hrefs and order", () => {
 });
 
 test("footer On this site: anchors in page order, then the page links as before", () => {
-  const list = footerSiteList(read("components/Footer.tsx"));
-  const links = [...list.matchAll(/<Link\s+href=("[^"]*"|\{`[^`]*`\})[^>]*>\s*([^<]*?)\s*<\/Link>/g)].map(
-    (m) => [m[1], m[2]],
-  );
-  assert.deepEqual(links, FOOTER_SOURCE.map(([href, label]) => [href, label]));
+  assert.deepEqual(footerNavSource(), FOOTER_SOURCE.map(([href, label]) => [href, label]));
+  const footer = read("components/Footer.tsx");
+  assert.match(footer, /\bfooterNav\b/, "Footer does not render the shared footerNav list");
+  assert.match(footerSiteList(footer), /footerNav\.map/, "footer On this site list is not built from footerNav");
 });
 
 test("source: every header and footer homepage anchor names an id a homepage section renders", () => {
@@ -155,8 +163,14 @@ test("source: every header and footer homepage anchor names an id a homepage sec
   );
   const hrefs = [
     ...navSource().map(([href]) => href),
-    ...[...footerSiteList(read("components/Footer.tsx")).matchAll(/<Link\s+href=("[^"]*"|\{`[^`]*`\})/g)].map((m) => m[1]),
-  ].map((expr) => expr.replace(/^\{|\}$/g, "").replace(/^["`]|["`]$/g, "").replace("${site.url}", APEX));
+    ...footerNavSource().map(([href]) => href),
+  ].map((expr) =>
+    expr
+      .replace(/^\{|\}$/g, "")
+      .replace(/^["`]|["`]$/g, "")
+      .replace("${site.url}", APEX)
+      .replace(/^site\.blogUrl$/, "https://blog.fieldsintelligence.com"),
+  );
   const dead = hrefs.map(homeAnchorId).filter((id): id is string => id !== null && !ids.has(id));
   assert.deepEqual(dead, []);
 });

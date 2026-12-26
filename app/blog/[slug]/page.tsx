@@ -29,6 +29,15 @@ export async function generateMetadata({ params }: BlogPostPageProps): Promise<M
       url: post.canonicalUrl,
       publishedTime: post.date,
     },
+    twitter: {
+      card: "summary_large_image",
+      title: post.title,
+      description: post.description,
+    },
+    robots: {
+      index: true,
+      follow: true,
+    },
   };
 }
 
