@@ -1,0 +1,4 @@
+exceptions:
+  - id: GHSA-2464-fhr4-w9xw
+    reason: fixture expired hold
+    expires: 2026-01-01

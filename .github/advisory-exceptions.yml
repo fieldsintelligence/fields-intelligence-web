@@ -1,0 +1,4 @@
+# Allowed GitHub Advisory Database exceptions for the production dependency gate.
+# One entry per advisory ID, each with a reason and an expiry date (YYYY-MM-DD).
+# An expired exception fails the gate.
+exceptions: []

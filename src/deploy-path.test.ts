@@ -3,25 +3,22 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { parseAllDocuments } from "yaml";
 
-// #32 deploy-path guards, checked against the tag-push production workflow.
-// Production stays on a v*.*.* tag push plus workflow_dispatch (v* refs only).
+// #32 / #83 / #84 / #38 deploy-path guards, checked with a real YAML parser.
+// Production stays on a vX.Y.Z tag push plus workflow_dispatch (v* refs only).
 // One automatic event: a GitHub Release must not add a second deploy trigger.
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const WORKFLOWS = join(ROOT, ".github", "workflows");
 const RELEASE = "deploy-release.yml";
 const PREVIEW = "pr-preview.yml";
+const AUDIT = "pr-audit.yml";
 const NODE_VERSION = "24.22.1";
 const VERCEL_CLI_LINE = "npm install --global vercel@62.4.0";
 const GATE = "npm ci --no-audit && npm run build && npm test";
-const FORK_GUARD =
-  /^\s*(-\s+)?if:\s*(\$\{\{\s*)?github\.event\.pull_request\.head\.repo\.full_name\s*==\s*github\.repository(\s*\}\})?\s*$/;
-const HEAD_REF = /^\s*ref:\s*\$\{\{\s*github\.event\.pull_request\.head\.sha\s*\}\}\s*$/;
-const ID_PREFIX =
-  /VERCEL_ORG_ID=\$\{\{\s*secrets\.VERCEL_ORG_ID\s*\}\} VERCEL_PROJECT_ID=\$\{\{\s*secrets\.VERCEL_PROJECT_ID\s*\}\} vercel\b/;
-const TOKEN_FLAG = /--token(?:=|\s+)\$\{\{\s*secrets\.VERCEL_TOKEN\s*\}\}/;
-const SCOPE_FLAG = /--scope(?:=|\s+)fieldsintelligence(?:\s|$)/;
+const CHECKOUT_SHA = "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1";
+const SETUP_NODE_SHA = "actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce";
 
 const MAIN_TESTS = [
   "src/next-lockfile.test.ts",
@@ -51,333 +48,468 @@ const MAIN_TESTS = [
 ];
 
 type Role = "release" | "preview" | "other";
+type Rec = Record<string, unknown>;
 
-function stripComment(raw: string): string {
-  let quote = "";
-  for (let i = 0; i < raw.length; i += 1) {
-    const c = raw[i] ?? "";
-    if (quote) {
-      if (quote === '"' && c === "\\") i += 1;
-      else if (c === quote) quote = "";
-    } else if (c === '"' || c === "'") {
-      quote = c;
-    } else if (c === "#" && (i === 0 || /\s/.test(raw[i - 1] ?? ""))) {
-      return raw.slice(0, i).trimEnd();
-    }
-  }
-  return raw.trimEnd();
+type Step = {
+  name?: string;
+  if?: unknown;
+  uses?: unknown;
+  run?: unknown;
+  env?: unknown;
+  with?: unknown;
+  id?: unknown;
+};
+
+type Job = {
+  if?: unknown;
+  needs?: unknown;
+  env?: unknown;
+  permissions?: unknown;
+  "runs-on"?: unknown;
+  steps?: unknown;
+};
+
+type Workflow = {
+  name?: unknown;
+  on?: unknown;
+  permissions?: unknown;
+  env?: unknown;
+  concurrency?: unknown;
+  jobs?: unknown;
+};
+
+function isRec(value: unknown): value is Rec {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function stripAnyHash(raw: string): string {
-  return raw.replace(/(^|\s)#.*$/, "").trimEnd();
+function asString(value: unknown): string {
+  return typeof value === "string" ? value : "";
 }
 
-type Line = { code: string; strict: string };
-
-function logicalLines(text: string): Line[] {
-  const out: Line[] = [];
-  let code = "";
-  let strict = "";
-  for (const raw of text.split("\n")) {
-    const c = stripComment(raw);
-    const s = stripAnyHash(raw);
-    if (c.endsWith("\\")) {
-      code += `${c.slice(0, -1)} `;
-      strict += `${s.endsWith("\\") ? s.slice(0, -1) : s} `;
-      continue;
-    }
-    out.push({ code: code + c, strict: strict + s });
-    code = "";
-    strict = "";
-  }
-  if (code || strict) out.push({ code, strict });
-  return out;
+function expr(value: unknown): string {
+  return asString(value)
+    .replace(/^\$\{\{\s*/, "")
+    .replace(/\s*\}\}$/, "")
+    .trim();
 }
 
-const unquoted = (line: string): string => line.replace(/["']/g, "");
-
-function onBlock(lines: string[]): string[] | null {
-  const start = lines.findIndex((line) => /^(on|"on"|'on'):\s*$/.test(line));
-  if (start < 0) return null;
-  const block: string[] = [];
-  for (const line of lines.slice(start + 1)) {
-    if (/^\S/.test(line)) break;
-    if (line.trim()) block.push(line);
-  }
-  return block;
-}
-
-function topKeys(block: string[]): string[] {
-  return block.filter((line) => /^ {2}\S/.test(line)).map((line) => line.trim());
-}
-
-function childBlock(block: string[], key: string): string[] | null {
-  const start = block.findIndex((line) => line.trim() === key && /^ {2}\S/.test(line));
-  if (start < 0) return null;
-  const out: string[] = [];
-  for (const line of block.slice(start + 1)) {
-    if (/^ {2}\S/.test(line)) break;
-    if (line.trim()) out.push(line);
-  }
-  return out;
-}
-
-type Step = { lines: string[] };
-
-function stepsOf(lines: string[]): Step[] {
-  const out: Step[] = [];
-  let itemIndent = -1;
-  let inSteps = false;
-  let stepsIndent = -1;
-  let current: Step | null = null;
-  for (const line of lines) {
-    if (!line.trim()) continue;
-    const indent = line.length - line.trimStart().length;
-    if (/^\s*steps:\s*$/.test(line)) {
-      inSteps = true;
-      stepsIndent = indent;
-      itemIndent = -1;
-      continue;
-    }
-    if (!inSteps) continue;
-    if (indent <= stepsIndent) {
-      inSteps = false;
-      current = null;
-      continue;
-    }
-    if (itemIndent < 0 && /^\s*-\s/.test(line)) itemIndent = indent;
-    if (indent === itemIndent && /^\s*-(\s|$)/.test(line)) {
-      current = { lines: [line] };
-      out.push(current);
-    } else if (current) current.lines.push(line);
-  }
-  return out;
-}
-
-function usesRefs(lines: string[]): string[] {
-  const refs: string[] = [];
-  for (const line of lines) {
-    for (const match of line.matchAll(/(?:^|[\s{,-])uses\s*:\s*([^\s,}]+)/g)) {
-      refs.push((match[1] ?? "").replace(/^["']|["']$/g, ""));
-    }
-  }
-  return refs;
-}
-
-function actionSha(lines: string[], action: string): string | null {
-  for (const ref of usesRefs(lines)) {
-    if (ref.startsWith(`${action}@`)) return ref.slice(action.length + 1);
-  }
-  return null;
-}
-
-function isDeployLine(line: string): boolean {
-  const text = unquoted(line);
-  return /\bvercel\b/.test(text) && /\bdeploy\b/.test(text);
-}
-
-function releaseTriggerProblems(lines: string[]): string[] {
+function parseWorkflow(text: string): { workflow: Workflow | null; problems: string[] } {
   const problems: string[] = [];
-  const block = onBlock(lines);
-  if (!block) return ["missing block-style on: trigger"];
-  const keys = topKeys(block);
-  if (keys.some((key) => key === "release:" || key.startsWith("release:"))) {
-    problems.push("release: trigger would deploy again when a tag is published");
+  let docs;
+  try {
+    docs = parseAllDocuments(text);
+  } catch (error) {
+    return { workflow: null, problems: [`YAML parse failed: ${String(error)}`] };
   }
-  const allowed = keys.length === 2 && keys[0] === "push:" && keys[1] === "workflow_dispatch:";
-  if (!allowed) {
-    problems.push(`production triggers must be push tags then workflow_dispatch, found ${keys.join(", ") || "(none)"}`);
+  if (docs.length !== 1) problems.push(`workflow must be a single YAML document, found ${docs.length}`);
+  const doc = docs[0];
+  if (!doc) return { workflow: null, problems: ["YAML document is missing"] };
+  if (doc.errors.length > 0) {
+    problems.push(...doc.errors.map((error) => `YAML parse failed: ${error.message}`));
   }
-  const push = childBlock(block, "push:");
-  if (!push) {
-    problems.push("missing push: trigger");
-  } else {
-    const pushKeys = push.filter((line) => /^ {4}\S/.test(line)).map((line) => line.trim());
-    if (pushKeys.some((key) => key !== "tags:")) {
-      problems.push(`push trigger must list tags only, found ${pushKeys.join(", ")}`);
-    }
-    const tag = push.find((line) => /^\s+-\s+/.test(line));
-    if (!tag || !/^\s+-\s+["']v\*\.\*\.\*["']\s*$/.test(tag)) {
-      problems.push('push tags must include "v*.*.*"');
-    }
-  }
-  if (!lines.some((line) => /if:/.test(line) && /startsWith\(\s*github\.ref\s*,\s*['"]refs\/tags\/v['"]\s*\)/.test(line))) {
-    problems.push("workflow_dispatch must skip unless the ref is a v* tag");
-  }
-  if (!lines.some((line) => line.includes("^v[0-9]+\\.[0-9]+\\.[0-9]+"))) {
-    problems.push("semver tag check is missing");
-  }
-  return problems;
+  const data = doc.toJS();
+  if (!isRec(data)) return { workflow: null, problems: [...problems, "workflow root must be a mapping"] };
+  return { workflow: data as Workflow, problems };
 }
 
-function previewTriggerProblems(lines: string[]): string[] {
-  const problems: string[] = [];
-  const block = onBlock(lines);
-  if (!block) return ["missing block-style on: trigger"];
-  const keys = topKeys(block);
-  if (keys.length !== 1 || keys[0] !== "pull_request:") {
-    problems.push(`preview trigger must be pull_request only, found ${keys.join(", ") || "(none)"}`);
-  }
-  const body = (childBlock(block, "pull_request:") ?? []).map((line) => line.trim());
-  const expected = ["branches:", "- main"];
-  if (body.join("\n") !== expected.join("\n")) {
-    problems.push("preview must run on pull_request branches: [main]");
-  }
-  return problems;
+function jobsOf(workflow: Workflow): [string, Job][] {
+  if (!isRec(workflow.jobs)) return [];
+  return Object.entries(workflow.jobs).flatMap(([name, job]) => (isRec(job) ? [[name, job as Job]] : []));
 }
 
-function permissionProblems(lines: string[]): string[] {
-  const problems: string[] = [];
-  let topLevel = false;
-  lines.forEach((line, index) => {
-    const match = /^(\s*)permissions:\s*(.*)$/.exec(line);
-    if (!match) return;
-    const indent = (match[1] ?? "").length;
-    if (indent === 0) topLevel = true;
-    const inline = (match[2] ?? "").trim();
-    if (inline) {
-      if (!/^\{\s*contents:\s*read\s*\}$/.test(inline)) {
-        problems.push(`permissions must be contents: read (${line.trim()})`);
+function stepsOf(job: Job): Step[] {
+  if (!Array.isArray(job.steps)) return [];
+  return job.steps.filter(isRec) as Step[];
+}
+
+function envOf(value: unknown): Rec {
+  return isRec(value) ? value : {};
+}
+
+function runOf(step: Step): string {
+  return asString(step.run);
+}
+
+function usesOf(step: Step): string {
+  return asString(step.uses);
+}
+
+function isCheckout(step: Step): boolean {
+  return usesOf(step).startsWith("actions/checkout@");
+}
+
+function isSetupNode(step: Step): boolean {
+  return usesOf(step).startsWith("actions/setup-node@");
+}
+
+function tokensOf(script: string): string[] {
+  return script
+    .replace(/\$\(/g, " ")
+    .replace(/[`()]/g, " ")
+    .split(/\s+/)
+    .map((token) => token.replace(/^["']|["']$/g, ""))
+    .filter(Boolean);
+}
+
+type Invocation = { bin: "vercel" | "vc"; args: string[]; raw: string };
+
+function vercelInvocations(script: string): Invocation[] {
+  const tokens = tokensOf(script);
+  const found: Invocation[] = [];
+  for (let i = 0; i < tokens.length; i += 1) {
+    const token = tokens[i] ?? "";
+    if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(token)) continue;
+    let bin: "vercel" | "vc" | null = null;
+    let start = i + 1;
+    if (token === "vercel" || token === "vc") {
+      bin = token;
+    } else if (
+      (token === "npx" || token === "bunx" || token === "pnpm" || token === "yarn") &&
+      /^(vercel|vc)(@|$)/.test(tokens[i + 1] ?? "")
+    ) {
+      bin = (tokens[i + 1] ?? "").startsWith("vc") && !(tokens[i + 1] ?? "").startsWith("vercel") ? "vc" : "vercel";
+      start = i + 2;
+    } else if (token === "npm" && ((tokens[i + 1] ?? "") === "exec" || (tokens[i + 1] ?? "") === "x")) {
+      const next = tokens[i + 2] ?? "";
+      if (/^(vercel|vc)(@|$)/.test(next)) {
+        bin = next.startsWith("vc") && !next.startsWith("vercel") ? "vc" : "vercel";
+        start = i + 3;
       }
+    }
+    if (!bin) continue;
+    const args: string[] = [];
+    for (let j = start; j < tokens.length; j += 1) {
+      const next = tokens[j] ?? "";
+      if (next === "&&" || next === "||" || next === ";" || next === "|") break;
+      args.push(next);
+    }
+    found.push({ bin, args, raw: [token, ...args].join(" ") });
+  }
+  return found;
+}
+
+function isDeployInvocation(invocation: Invocation): boolean {
+  const sub = invocation.args[0] ?? "";
+  if (!sub || sub.startsWith("-")) return true;
+  return sub === "deploy";
+}
+
+function isCliInstall(script: string): boolean {
+  return script.includes(VERCEL_CLI_LINE);
+}
+
+function secretExpr(name: string): RegExp {
+  return new RegExp(`^\\$\\{\\{\\s*secrets\\.${name}\\s*\\}\\}$`);
+}
+
+function hasForkGuard(value: unknown): boolean {
+  return /github\.event\.pull_request\.head\.repo\.full_name\s*==\s*github\.repository/.test(expr(value));
+}
+
+function hasDependabotSkip(value: unknown): boolean {
+  const text = expr(value);
+  return (
+    /github\.actor\s*!=\s*['"]dependabot\[bot\]['"]/.test(text) ||
+    /!\s*\(\s*github\.actor\s*==\s*['"]dependabot\[bot\]['"]\s*\)/.test(text)
+  );
+}
+
+function permissionProblems(workflow: Workflow): string[] {
+  const problems: string[] = [];
+  const check = (value: unknown, where: string) => {
+    if (value === undefined) return;
+    if (value === "write-all" || value === "read-all") {
+      problems.push(`${where} permissions use write-all or read-all`);
       return;
     }
-    const body: string[] = [];
-    for (const next of lines.slice(index + 1)) {
-      if (!next.trim()) continue;
-      if (next.length - next.trimStart().length <= indent) break;
-      body.push(next.trim());
+    if (!isRec(value) || Object.keys(value).length !== 1 || value.contents !== "read") {
+      problems.push(`${where} permissions must be exactly contents: read`);
     }
-    if (body.length !== 1 || body[0] !== "contents: read") {
-      problems.push(`permissions must be exactly contents: read (found ${body.join(", ") || "empty"})`);
+  };
+  if (workflow.permissions === undefined) problems.push("missing top-level permissions: contents: read");
+  check(workflow.permissions, "top-level");
+  for (const [name, job] of jobsOf(workflow)) check(job.permissions, `job ${name}`);
+  return problems;
+}
+
+function triggerProblems(workflow: Workflow, role: Role): string[] {
+  const problems: string[] = [];
+  const on = workflow.on;
+  if (role === "release") {
+    if (!isRec(on)) return ["production triggers must be a mapping of push tags then workflow_dispatch"];
+    const keys = Object.keys(on);
+    if (keys.includes("release")) problems.push("release: trigger would deploy again when a tag is published");
+    if (keys.length !== 2 || keys[0] !== "push" || keys[1] !== "workflow_dispatch") {
+      problems.push(`production triggers must be push tags then workflow_dispatch, found ${keys.join(", ") || "(none)"}`);
     }
-  });
-  if (!topLevel) problems.push("missing top-level permissions: contents: read");
-  if (lines.some((line) => /\b(write-all|read-all)\b/.test(line))) {
-    problems.push("permissions use write-all or read-all");
+    const push = on.push;
+    if (!isRec(push) || Object.keys(push).some((key) => key !== "tags")) {
+      problems.push("push trigger must list tags only");
+    } else {
+      const tags = push.tags;
+      const list = Array.isArray(tags) ? tags : [];
+      if (!list.includes("v*.*.*")) problems.push('push tags must include "v*.*.*"');
+    }
+  }
+  if (role === "preview") {
+    if (!isRec(on) || Object.keys(on).length !== 1 || !("pull_request" in on)) {
+      problems.push("preview trigger must be pull_request only");
+    } else {
+      const pr = on.pull_request;
+      const branches = isRec(pr) ? pr.branches : undefined;
+      if (!Array.isArray(branches) || branches.length !== 1 || branches[0] !== "main") {
+        problems.push("preview must run on pull_request branches: [main]");
+      }
+    }
+  }
+  const dumped = JSON.stringify(on ?? {});
+  if (dumped.includes("pull_request_target")) problems.push("pull_request_target is not allowed");
+  return problems;
+}
+
+function envProblems(workflow: Workflow): string[] {
+  const problems: string[] = [];
+  const top = envOf(workflow.env);
+  for (const key of ["VERCEL_TOKEN", "VERCEL_ORG_ID", "VERCEL_PROJECT_ID"]) {
+    if (key in top) problems.push(`workflow-level env must not set ${key}`);
+  }
+  for (const [name, job] of jobsOf(workflow)) {
+    const jobEnv = envOf(job.env);
+    for (const key of ["VERCEL_TOKEN", "VERCEL_ORG_ID", "VERCEL_PROJECT_ID"]) {
+      if (key in jobEnv) problems.push(`job ${name} env must not set ${key}; use the deploy step env`);
+    }
   }
   return problems;
 }
 
-function deployProblems(line: Line, role: Role): string[] {
-  if (!isDeployLine(line.code) && !isDeployLine(line.strict)) return [];
+function checkoutProblems(workflow: Workflow): string[] {
   const problems: string[] = [];
-  const strict = unquoted(line.strict);
-  const code = unquoted(line.code);
-  if (role === "other") problems.push("vercel deploy is only allowed in deploy-release.yml and pr-preview.yml");
-  if (!ID_PREFIX.test(strict)) {
-    problems.push("vercel deploy must set secrets.VERCEL_ORG_ID and secrets.VERCEL_PROJECT_ID on that command");
+  for (const [name, job] of jobsOf(workflow)) {
+    for (const step of stepsOf(job)) {
+      if (!isCheckout(step)) continue;
+      const withBlock = envOf(step.with);
+      if (withBlock["persist-credentials"] !== false) {
+        problems.push(`job ${name} checkout must set persist-credentials: false`);
+      }
+    }
   }
-  if (!SCOPE_FLAG.test(strict)) problems.push("vercel deploy must pass --scope fieldsintelligence");
-  if (/--scope(?:=|\s+)(?!fieldsintelligence(?:\s|$))/.test(code)) {
+  return problems;
+}
+
+function actionPinProblems(workflow: Workflow): string[] {
+  const problems: string[] = [];
+  for (const [, job] of jobsOf(workflow)) {
+    for (const step of stepsOf(job)) {
+      const uses = usesOf(step);
+      if (!uses) continue;
+      if (!/^[\w.-]+\/[\w./-]+@[0-9a-f]{40}$/.test(uses)) problems.push(`unpinned action ${uses}`);
+    }
+  }
+  return problems;
+}
+
+function nodeProblems(workflow: Workflow): string[] {
+  const problems: string[] = [];
+  for (const [, job] of jobsOf(workflow)) {
+    for (const step of stepsOf(job)) {
+      if (!isSetupNode(step)) continue;
+      const version = envOf(step.with)["node-version"];
+      if (String(version) !== NODE_VERSION) problems.push(`node-version must be ${NODE_VERSION}`);
+    }
+  }
+  return problems;
+}
+
+function runProblems(script: string, role: Role): string[] {
+  const problems: string[] = [];
+  if (/\$\{\{\s*secrets\./.test(script)) problems.push("run scripts must not interpolate ${{ secrets.* }}");
+  if (/--token(?:=|\s+)/.test(script)) problems.push("run scripts must not pass --token; set VERCEL_TOKEN in step env");
+  if (/\bpull_request_target\b/.test(script)) problems.push("pull_request_target is not allowed");
+  if (/--prebuilt\b/.test(script)) problems.push("--prebuilt is not allowed");
+  if (/\bvercel@(?!62\.4\.0(?:\s|$))/.test(script)) problems.push(`Vercel CLI must be pinned with ${VERCEL_CLI_LINE}`);
+  for (const invocation of vercelInvocations(script)) {
+    const sub = invocation.args[0] ?? "";
+    if (sub === "link" || sub === "pull" || sub === "build" || sub === "env") {
+      problems.push("vercel link, vercel pull, and vercel build are not allowed");
+    }
+    if (sub === "promote" || sub === "alias" || sub === "rollback") {
+      problems.push(
+        role === "release"
+          ? "production deploy is vercel deploy, not promote, alias, or rollback"
+          : "vercel promote, alias, and rollback are production paths",
+      );
+    }
+    if (isDeployInvocation(invocation) && role === "other") {
+      problems.push("vercel deploy is only allowed in deploy-release.yml and pr-preview.yml");
+    }
+  }
+  if (role !== "release") {
+    if (/--prod\b/.test(script)) problems.push("--prod is only allowed in deploy-release.yml");
+    if (/(^|\s)--(yes|confirm)(\s|=|$)/.test(script)) problems.push("--yes / --confirm is only allowed in deploy-release.yml");
+    if (/(^|\s)-y(\s|=|$)/.test(script) && /\b(vercel|vc)\b/.test(script)) {
+      problems.push("-y is only allowed in deploy-release.yml");
+    }
+  }
+  return problems;
+}
+
+function deployStepProblems(step: Step, role: Role): string[] {
+  const problems: string[] = [];
+  const script = runOf(step);
+  const deploys = vercelInvocations(script).filter(isDeployInvocation);
+  if (deploys.length === 0) return problems;
+  const env = envOf(step.env);
+  if (!secretExpr("VERCEL_TOKEN").test(asString(env.VERCEL_TOKEN))) {
+    problems.push("deploy step env must set VERCEL_TOKEN from secrets.VERCEL_TOKEN");
+  }
+  if (!secretExpr("VERCEL_ORG_ID").test(asString(env.VERCEL_ORG_ID))) {
+    problems.push("deploy step env must set VERCEL_ORG_ID from secrets.VERCEL_ORG_ID");
+  }
+  if (!secretExpr("VERCEL_PROJECT_ID").test(asString(env.VERCEL_PROJECT_ID))) {
+    problems.push("deploy step env must set VERCEL_PROJECT_ID from secrets.VERCEL_PROJECT_ID");
+  }
+  if (!/--scope(?:=|\s+)fieldsintelligence(?:\s|$|["')])/.test(script)) {
+    problems.push("vercel deploy must pass --scope fieldsintelligence");
+  }
+  if (/--scope(?:=|\s+)(?!fieldsintelligence(?:\s|$|["')]))/.test(script)) {
     problems.push("vercel deploy passes a scope other than fieldsintelligence");
   }
-  if (!TOKEN_FLAG.test(strict)) problems.push("vercel deploy must pass --token from secrets.VERCEL_TOKEN");
-  const prod = /--prod\b/.test(code);
-  const yes = /(^|\s)--yes(\s|=|$)/.test(code);
+  const prod = /--prod\b/.test(script);
+  const yes = /(^|\s)--yes(\s|=|$)/.test(script);
   if (role === "release") {
     if (!prod) problems.push("production vercel deploy must pass --prod");
     if (!yes) problems.push("production vercel deploy must pass --yes");
   } else if (prod || yes) {
     problems.push("--prod and --yes are only allowed on the production deploy");
   }
-  if (/--prebuilt\b/.test(code)) problems.push("vercel deploy must run remotely, without --prebuilt");
+  if (/--prebuilt\b/.test(script)) problems.push("vercel deploy must run remotely, without --prebuilt");
   return problems;
 }
 
-function lineProblems(line: Line, role: Role): string[] {
-  const problems: string[] = [];
-  const code = unquoted(line.code);
-  const strict = unquoted(line.strict);
-  if (/\bpull_request_target\b/.test(code)) problems.push("pull_request_target is not allowed");
-  if (/\bvercel\b/.test(code) && /\b(link|pull|build)\b/.test(code)) {
-    problems.push("vercel link, vercel pull, and vercel build are not allowed");
-  }
-  if (/--prebuilt\b/.test(code)) problems.push("--prebuilt is not allowed");
-  if (role !== "release") {
-    if (/--prod\b/.test(code)) problems.push("--prod is only allowed in deploy-release.yml");
-    if (/(^|\s)--(yes|confirm)(\s|=|$)/.test(code)) problems.push("--yes / --confirm is only allowed in deploy-release.yml");
-    if (/(^|\s)-y(\s|=|$)/.test(code) && /\bvercel\b/.test(code)) problems.push("-y is only allowed in deploy-release.yml");
-    if (/\bvercel\b.*\b(promote|alias|rollback)\b/.test(code)) {
-      problems.push("vercel promote, alias, and rollback are production paths");
-    }
-  } else if (/\bvercel\b.*\b(promote|alias|rollback)\b/.test(code)) {
-    problems.push("production deploy is vercel deploy, not promote, alias, or rollback");
-  }
-  if (/VERCEL_(ORG|PROJECT)_ID/.test(code)) {
-    const rest = code.replace(
-      /VERCEL_ORG_ID=\$\{\{\s*secrets\.VERCEL_ORG_ID\s*\}\} VERCEL_PROJECT_ID=\$\{\{\s*secrets\.VERCEL_PROJECT_ID\s*\}\}/g,
-      "",
-    );
-    if (/VERCEL_(ORG|PROJECT)_ID/.test(rest)) {
-      problems.push("org and project IDs must appear only as the per-command prefix, not in env: or export");
-    }
-  }
-  if (/node-version:/.test(strict)) {
-    const value = /^\s*node-version:\s*(.*)$/.exec(line.strict)?.[1]?.replace(/\s+#.*$/, "").trim() ?? "";
-    const bare = value.replace(/^["']|["']$/g, "");
-    if (bare !== NODE_VERSION) problems.push(`node-version must be ${NODE_VERSION}`);
-  }
-  if (/\bvercel@(?!62\.4\.0(?:\s|$))/.test(code)) problems.push(`Vercel CLI must be pinned with ${VERCEL_CLI_LINE}`);
-  problems.push(...deployProblems(line, role));
-  return problems;
-}
-
-function sharedProblems(lines: string[], role: Role): string[] {
-  const logical = logicalLines(lines.join("\n"));
-  const problems = logical.flatMap((line) => lineProblems(line, role));
-  for (const ref of usesRefs(logical.map((line) => line.code))) {
-    if (!/^[\w.-]+\/[\w./-]+@[0-9a-f]{40}$/.test(ref)) problems.push(`unpinned action ${ref}`);
-  }
-  problems.push(...permissionProblems(logical.map((line) => line.code)));
-  if (role === "release" || role === "preview") {
-    const code = logical.map((line) => line.code);
-    const strict = logical.map((line) => line.strict);
-    if (!strict.some((line) => line.includes(GATE))) problems.push(`missing gate ${GATE}`);
-    if (!strict.some((line) => line.includes(VERCEL_CLI_LINE))) problems.push(`missing ${VERCEL_CLI_LINE}`);
-    if (!code.some((line) => /^\s*node-version:\s*["']?24\.22\.1["']?\s*$/.test(line))) {
-      problems.push(`missing node-version ${NODE_VERSION}`);
-    }
-    const deploys = logical.filter((line) => isDeployLine(line.code));
-    if (deploys.length !== 1) problems.push(`expected one vercel deploy, found ${deploys.length}`);
-  }
-  return problems;
-}
-
-function previewStepProblems(lines: string[]): string[] {
-  const problems: string[] = [];
-  const parsed = stepsOf(lines);
-  const guarded = parsed.filter((step) =>
-    step.lines.some((line) => !/^\s*-?\s*name:/.test(line) && (/\bvercel\b/.test(line) || /secrets\./.test(line))),
+function jobHasSecrets(job: Job): boolean {
+  if (JSON.stringify(job.env ?? {}).includes("secrets.")) return true;
+  return stepsOf(job).some(
+    (step) => JSON.stringify(step.env ?? {}).includes("secrets.") || /\$\{\{\s*secrets\./.test(runOf(step)),
   );
-  if (guarded.length === 0) problems.push("preview deploy step is missing");
-  for (const step of guarded) {
-    if (!step.lines.some((line) => FORK_GUARD.test(line))) {
-      problems.push(`fork PRs must skip this step: ${step.lines[0] ?? "(step)"}`.trim());
+}
+
+function jobRunsNpmCi(job: Job): boolean {
+  return stepsOf(job).some((step) => /\bnpm\s+ci\b/.test(runOf(step)));
+}
+
+function jobRunsGate(job: Job): boolean {
+  return stepsOf(job).some((step) => runOf(step).includes(GATE));
+}
+
+function jobDeploys(job: Job): boolean {
+  return stepsOf(job).some((step) => vercelInvocations(runOf(step)).some(isDeployInvocation));
+}
+
+function jobInstallsCli(job: Job): boolean {
+  return stepsOf(job).some((step) => isCliInstall(runOf(step)));
+}
+
+function sharedProblems(workflow: Workflow, role: Role): string[] {
+  const problems = [
+    ...permissionProblems(workflow),
+    ...envProblems(workflow),
+    ...checkoutProblems(workflow),
+    ...actionPinProblems(workflow),
+    ...nodeProblems(workflow),
+  ];
+  let deployCount = 0;
+  for (const [, job] of jobsOf(workflow)) {
+    for (const step of stepsOf(job)) {
+      const script = runOf(step);
+      if (script) problems.push(...runProblems(script, role), ...deployStepProblems(step, role));
+      deployCount += vercelInvocations(script).filter(isDeployInvocation).length;
     }
   }
-  const checkouts = parsed.filter((step) => step.lines.some((line) => /uses:\s*["']?actions\/checkout@/.test(line)));
-  if (checkouts.length !== 1) problems.push(`preview must check out exactly once, found ${checkouts.length}`);
-  if (!checkouts.some((step) => step.lines.some((line) => HEAD_REF.test(line)))) {
-    problems.push("preview checkout must use ref: ${{ github.event.pull_request.head.sha }}");
+  if ((role === "release" || role === "preview") && deployCount !== 1) {
+    problems.push(`expected one vercel deploy, found ${deployCount}`);
   }
-  if (lines.some((line) => /\bgithub\.sha\b|\bGITHUB_SHA\b/.test(line))) {
-    problems.push("preview must not use the merge SHA");
+  return problems;
+}
+
+function splitJobProblems(workflow: Workflow, role: Role): string[] {
+  const problems: string[] = [];
+  const jobs = jobsOf(workflow);
+  const verify = jobs.filter(([, job]) => jobRunsGate(job));
+  const deploy = jobs.filter(([, job]) => jobDeploys(job) || jobInstallsCli(job));
+  if (verify.length !== 1) problems.push(`expected one no-secrets verify job, found ${verify.length}`);
+  if (deploy.length !== 1) problems.push(`expected one deploy job, found ${deploy.length}`);
+  const verifyJob = verify[0]?.[1];
+  const deployJob = deploy[0]?.[1];
+  if (verifyJob) {
+    if (jobHasSecrets(verifyJob)) problems.push("verify job must not receive secrets");
+    if (jobDeploys(verifyJob) || jobInstallsCli(verifyJob)) {
+      problems.push("verify job must not install the Vercel CLI or deploy");
+    }
+    if (!stepsOf(verifyJob).some(isCheckout)) problems.push("verify job must check out the repository");
+    if (!stepsOf(verifyJob).some((step) => envOf(step.with)["node-version"] === NODE_VERSION)) {
+      problems.push(`verify job must pin node-version ${NODE_VERSION}`);
+    }
   }
-  if (!lines.some((line) => /GITHUB_STEP_SUMMARY/.test(line) && /\$\{url\}/.test(line))) {
-    problems.push("preview URL must be written to the job summary");
+  if (deployJob) {
+    if (jobRunsNpmCi(deployJob)) problems.push("deploy job must not run npm ci");
+    if (jobRunsGate(deployJob)) problems.push("deploy job must not rerun the verify gate");
+    if (!jobInstallsCli(deployJob)) problems.push(`missing ${VERCEL_CLI_LINE}`);
+    if (!jobDeploys(deployJob)) problems.push("deploy job is missing vercel deploy");
+    const needs = deployJob.needs;
+    const needed = Array.isArray(needs) ? needs : typeof needs === "string" ? [needs] : [];
+    if (verify[0] && !needed.includes(verify[0][0])) problems.push("deploy job must need the verify job");
+  }
+  if (role === "release") {
+    const concurrency = workflow.concurrency;
+    if (!isRec(concurrency) || concurrency.group !== "vercel-production" || concurrency["cancel-in-progress"] !== false) {
+      problems.push("production concurrency group must be vercel-production with cancel-in-progress: false");
+    }
+    const dispatchGuard = jobs.some(([, job]) => /startsWith\(\s*github\.ref\s*,\s*['"]refs\/tags\/v['"]\s*\)/.test(expr(job.if)));
+    if (!dispatchGuard) problems.push("workflow_dispatch must skip unless the ref is a v* tag");
+    const scripts = jobs.flatMap(([, job]) => stepsOf(job).map(runOf)).join("\n");
+    if (!scripts.includes("^v[0-9]+\\.[0-9]+\\.[0-9]+$")) {
+      problems.push("semver tag check must require vX.Y.Z and reject pre-releases");
+    }
+    if (scripts.includes("([-+]") || scripts.includes("[-+]")) {
+      problems.push("semver tag check must not allow pre-release suffixes");
+    }
+  }
+  if (role === "preview") {
+    if (deployJob) {
+      const guardedSteps = stepsOf(deployJob).filter(
+        (step) => isCliInstall(runOf(step)) || vercelInvocations(runOf(step)).some(isDeployInvocation),
+      );
+      for (const step of guardedSteps) {
+        const fork = hasForkGuard(deployJob.if) || hasForkGuard(step.if);
+        const dependabot = hasDependabotSkip(deployJob.if) || hasDependabotSkip(step.if);
+        if (!fork) problems.push("fork PRs must skip Vercel CLI install and preview deploy");
+        if (!dependabot) problems.push("Dependabot PRs must skip Vercel CLI install and preview deploy");
+      }
+    }
+    const checkouts = jobs.flatMap(([, job]) => stepsOf(job).filter(isCheckout));
+    const previewCheckout = checkouts.find((step) => envOf(step.with).ref === "${{ github.event.pull_request.head.sha }}");
+    if (!previewCheckout) problems.push("preview checkout must use ref: ${{ github.event.pull_request.head.sha }}");
+    const dumped = JSON.stringify(workflow);
+    if (dumped.includes("github.sha") || dumped.includes("GITHUB_SHA")) {
+      problems.push("preview must not use the merge SHA");
+    }
+    const summary = jobs.some(([, job]) =>
+      stepsOf(job).some((step) => runOf(step).includes("GITHUB_STEP_SUMMARY") && runOf(step).includes("${url}")),
+    );
+    if (!summary) problems.push("preview URL must be written to the job summary");
   }
   return problems;
 }
 
 function problemsFor(name: string, text: string): string[] {
   const role: Role = name === RELEASE ? "release" : name === PREVIEW ? "preview" : "other";
-  const logical = logicalLines(text);
-  const lines = logical.map((line) => line.code);
-  const problems = sharedProblems(lines, role);
-  if (role === "release") problems.push(...releaseTriggerProblems(lines));
-  if (role === "preview") {
-    problems.push(...previewTriggerProblems(lines));
-    problems.push(...previewStepProblems(lines));
+  const parsed = parseWorkflow(text);
+  if (!parsed.workflow) return parsed.problems;
+  const problems = [...parsed.problems, ...sharedProblems(parsed.workflow, role), ...triggerProblems(parsed.workflow, role)];
+  if (role === "release" || role === "preview") problems.push(...splitJobProblems(parsed.workflow, role));
+  if (name === AUDIT) {
+    const jobs = jobsOf(parsed.workflow);
+    if (!jobs.some(([, job]) => stepsOf(job).some(isCheckout))) problems.push("pr-audit.yml must check out the repository");
   }
   return problems;
 }
@@ -392,10 +524,128 @@ function readWorkflow(name: string): string {
   return readFileSync(join(WORKFLOWS, name), "utf8");
 }
 
-test("comment stripping keeps quoted hashes and drops real comments", () => {
-  assert.equal(stripComment('url="a#b" # trailing'), 'url="a#b"');
-  assert.equal(stripComment("# only a comment"), "");
-  assert.equal(stripAnyHash("vercel deploy # --scope fieldsintelligence"), "vercel deploy");
+const GOOD_RELEASE = `
+name: Deploy production release
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: vercel-production
+  cancel-in-progress: false
+jobs:
+  Verify:
+    if: \${{ startsWith(github.ref, 'refs/tags/v') }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: ${CHECKOUT_SHA}
+        with:
+          persist-credentials: false
+          ref: \${{ github.ref }}
+      - run: |
+          tag="\${GITHUB_REF_NAME}"
+          if [[ ! "$tag" =~ ^v[0-9]+\\.[0-9]+\\.[0-9]+$ ]]; then exit 1; fi
+      - uses: ${SETUP_NODE_SHA}
+        with:
+          node-version: 24.22.1
+      - run: ${GATE}
+  Deploy-Production:
+    needs: Verify
+    if: \${{ startsWith(github.ref, 'refs/tags/v') }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: ${CHECKOUT_SHA}
+        with:
+          persist-credentials: false
+          ref: \${{ github.ref }}
+      - uses: ${SETUP_NODE_SHA}
+        with:
+          node-version: 24.22.1
+      - run: ${VERCEL_CLI_LINE}
+      - env:
+          VERCEL_TOKEN: \${{ secrets.VERCEL_TOKEN }}
+          VERCEL_ORG_ID: \${{ secrets.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: \${{ secrets.VERCEL_PROJECT_ID }}
+        run: url="$(vercel deploy --prod --yes --scope fieldsintelligence)"
+`;
+
+const GOOD_PREVIEW = `
+name: Preview deploy
+on:
+  pull_request:
+    branches:
+      - main
+permissions:
+  contents: read
+jobs:
+  Verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: ${CHECKOUT_SHA}
+        with:
+          persist-credentials: false
+          ref: \${{ github.event.pull_request.head.sha }}
+      - uses: ${SETUP_NODE_SHA}
+        with:
+          node-version: 24.22.1
+      - run: ${GATE}
+  Deploy-Preview:
+    needs: Verify
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: ${CHECKOUT_SHA}
+        with:
+          persist-credentials: false
+          ref: \${{ github.event.pull_request.head.sha }}
+      - uses: ${SETUP_NODE_SHA}
+        with:
+          node-version: 24.22.1
+      - run: ${VERCEL_CLI_LINE}
+      - id: deploy
+        env:
+          VERCEL_TOKEN: \${{ secrets.VERCEL_TOKEN }}
+          VERCEL_ORG_ID: \${{ secrets.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: \${{ secrets.VERCEL_PROJECT_ID }}
+        run: |
+          url="$(vercel deploy --scope fieldsintelligence)"
+          echo "Preview deployment URL: \${url}" >> "$GITHUB_STEP_SUMMARY"
+`;
+
+test("YAML parser reads anchors, flow-style on:, and quoted hashes", () => {
+  const text = `
+name: sample
+on: { pull_request: { branches: [main] } }
+permissions: { contents: read }
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: ${CHECKOUT_SHA}
+        with:
+          persist-credentials: false
+      - run: echo "a#b"
+`;
+  assert.deepEqual(problemsFor("sample.yml", text), []);
+  const anchored = `
+name: sample
+permissions: &perms
+  contents: read
+jobs:
+  audit:
+    permissions: *perms
+    runs-on: ubuntu-latest
+    steps:
+      - uses: ${CHECKOUT_SHA}
+        with:
+          persist-credentials: false
+`;
+  const parsed = parseWorkflow(anchored);
+  assert.equal(parsed.problems.length, 0);
+  assert.deepEqual(parsed.workflow?.permissions, { contents: "read" });
 });
 
 test("checker rejects a second production trigger, shared IDs, and pull/build/prebuilt", () => {
@@ -412,22 +662,33 @@ permissions:
 env:
   VERCEL_ORG_ID: \${{ secrets.VERCEL_ORG_ID }}
   VERCEL_PROJECT_ID: \${{ secrets.VERCEL_PROJECT_ID }}
+  VERCEL_TOKEN: \${{ secrets.VERCEL_TOKEN }}
 jobs:
   Deploy-Production:
     if: \${{ startsWith(github.ref, 'refs/tags/v') }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+      - uses: ${CHECKOUT_SHA}
+      - uses: ${SETUP_NODE_SHA}
         with:
           node-version: 24.22.1
-      - run: npm ci --no-audit && npm run build && npm test
-      - run: npm install --global vercel@62.4.0
+      - run: ${GATE}
+      - run: ${VERCEL_CLI_LINE}
       - run: vercel pull --yes --environment=production --token=\${{ secrets.VERCEL_TOKEN }}
       - run: vercel build --prod --token=\${{ secrets.VERCEL_TOKEN }}
       - run: url="$(vercel deploy --prebuilt --prod --token=\${{ secrets.VERCEL_TOKEN }})"
 `;
   const found = problemsFor(RELEASE, sample);
-  for (const needle of ["release:", "per-command prefix", "vercel link, vercel pull", "--prebuilt", "--scope fieldsintelligence", "--yes"]) {
+  for (const needle of [
+    "release:",
+    "workflow-level env must not set VERCEL_ORG_ID",
+    "workflow-level env must not set VERCEL_TOKEN",
+    "vercel link, vercel pull",
+    "--prebuilt",
+    "--token",
+    "persist-credentials: false",
+    "--scope fieldsintelligence",
+    "--yes",
+  ]) {
     assert.ok(
       found.some((problem) => problem.includes(needle)),
       `expected a problem containing ${JSON.stringify(needle)}\n${found.join("\n")}`,
@@ -435,57 +696,45 @@ jobs:
   }
 });
 
-test("checker accepts one remote production deploy and one guarded preview", () => {
-  const release = `
-name: Deploy production release
-on:
-  push:
-    tags:
-      - "v*.*.*"
-  workflow_dispatch:
+test("checker treats implicit vercel, npx vercel, and the vc alias as deploys", () => {
+  for (const run of ["vercel --scope fieldsintelligence", "npx vercel --scope fieldsintelligence", "vc deploy --scope fieldsintelligence"]) {
+    const sample = `
+name: rogue
+on: push
 permissions:
   contents: read
 jobs:
-  Deploy-Production:
-    if: \${{ startsWith(github.ref, 'refs/tags/v') }}
+  ship:
+    runs-on: ubuntu-latest
     steps:
-      - run: |
-          if [[ ! "$tag" =~ ^v[0-9]+\\.[0-9]+\\.[0-9]+ ]]; then exit 1; fi
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+      - uses: ${CHECKOUT_SHA}
         with:
-          node-version: 24.22.1
-      - run: npm ci --no-audit && npm run build && npm test
-      - run: npm install --global vercel@62.4.0
-      - run: url="$(VERCEL_ORG_ID=\${{ secrets.VERCEL_ORG_ID }} VERCEL_PROJECT_ID=\${{ secrets.VERCEL_PROJECT_ID }} vercel deploy --prod --yes --scope fieldsintelligence --token=\${{ secrets.VERCEL_TOKEN }})"
+          persist-credentials: false
+      - run: ${run}
 `;
-  assert.deepEqual(problemsFor(RELEASE, release), []);
+    const found = problemsFor("other.yml", sample);
+    assert.ok(
+      found.some((problem) => problem.includes("only allowed in deploy-release.yml")),
+      `implicit deploy was not detected for ${run}\n${found.join("\n")}`,
+    );
+  }
+});
 
-  const preview = `
-name: Preview deploy
-on:
-  pull_request:
-    branches:
-      - main
-permissions:
-  contents: read
-jobs:
-  Deploy-Preview:
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          ref: \${{ github.event.pull_request.head.sha }}
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
-        with:
-          node-version: 24.22.1
-      - run: npm ci --no-audit && npm run build && npm test
-      - if: github.event.pull_request.head.repo.full_name == github.repository
-        run: npm install --global vercel@62.4.0
-      - if: github.event.pull_request.head.repo.full_name == github.repository
-        run: |
-          url="$(VERCEL_ORG_ID=\${{ secrets.VERCEL_ORG_ID }} VERCEL_PROJECT_ID=\${{ secrets.VERCEL_PROJECT_ID }} vercel deploy --scope fieldsintelligence --token=\${{ secrets.VERCEL_TOKEN }})"
-          echo "Preview deployment URL: \${url}" >> "$GITHUB_STEP_SUMMARY"
-`;
+test("checker accepts one remote production deploy and one guarded preview", () => {
+  assert.deepEqual(problemsFor(RELEASE, GOOD_RELEASE), []);
+  assert.deepEqual(problemsFor(PREVIEW, GOOD_PREVIEW), []);
+});
+
+test("checker accepts a step-level fork and Dependabot skip", () => {
+  const preview = GOOD_PREVIEW.replace(
+    "    if: github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]'\n",
+    "",
+  )
+    .replace("      - run: npm install --global vercel@62.4.0\n", "      - if: github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]'\n        run: npm install --global vercel@62.4.0\n")
+    .replace(
+      "      - id: deploy\n",
+      "      - id: deploy\n        if: github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]'\n",
+    );
   assert.deepEqual(problemsFor(PREVIEW, preview), []);
 });
 
@@ -504,7 +753,7 @@ test(".vercelignore excludes .env*, .vercel, node_modules, and .next", () => {
   assert.ok(existsSync(path), ".vercelignore is missing");
   const entries = readFileSync(path, "utf8")
     .split("\n")
-    .map((line) => stripComment(line).trim())
+    .map((line) => line.replace(/(^|\s)#.*$/, "").trim())
     .filter(Boolean);
   for (const entry of [".env*", ".vercel", "node_modules", ".next"]) {
     assert.ok(entries.includes(entry), `.vercelignore does not exclude ${entry}`);
@@ -521,10 +770,20 @@ test("pr-preview.yml deploys pull requests to main without production flags", ()
   assert.ok(existsSync(path), "pr-preview.yml is missing");
   const text = readFileSync(path, "utf8");
   assert.deepEqual(problemsFor(PREVIEW, text), []);
-  const releaseLines = logicalLines(readWorkflow(RELEASE)).map((line) => line.code);
-  const previewLines = logicalLines(text).map((line) => line.code);
+  const release = parseWorkflow(readWorkflow(RELEASE)).workflow;
+  const preview = parseWorkflow(text).workflow;
+  assert.ok(release && preview);
+  const sha = (workflow: Workflow, action: string): string | null => {
+    for (const [, job] of jobsOf(workflow)) {
+      for (const step of stepsOf(job)) {
+        const uses = usesOf(step);
+        if (uses.startsWith(`${action}@`)) return uses.slice(action.length + 1);
+      }
+    }
+    return null;
+  };
   for (const action of ["actions/checkout", "actions/setup-node"]) {
-    assert.equal(actionSha(previewLines, action), actionSha(releaseLines, action), `${action} pin`);
+    assert.equal(sha(preview, action), sha(release, action), `${action} pin`);
   }
 });
 
@@ -562,8 +821,10 @@ test("AGENTS.md states deploy rules outside the Next.js block", () => {
     "vercel env pull",
     "VERCEL_ORG_ID",
     "VERCEL_PROJECT_ID",
+    "VERCEL_TOKEN",
     "secrets.VERCEL_ORG_ID",
     "secrets.VERCEL_PROJECT_ID",
+    "secrets.VERCEL_TOKEN",
     "--scope fieldsintelligence",
     "fresh clone",
     "delete",
@@ -571,7 +832,19 @@ test("AGENTS.md states deploy rules outside the Next.js block", () => {
     "`.env*`, `.vercel`, `node_modules`, and `.next`",
     "v*.*.*",
     "job summary",
+    "step `env:`",
+    "rollback",
   ]) {
     assert.ok(rules.includes(phrase), `AGENTS.md deploy rules are missing ${JSON.stringify(phrase)}`);
   }
+  assert.equal(rules.includes("--token"), false, "AGENTS.md must not tell agents to pass --token");
+});
+
+test("yaml is a direct devDependency for the workflow parser", () => {
+  const pkg = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")) as {
+    dependencies?: Record<string, string>;
+    devDependencies?: Record<string, string>;
+  };
+  assert.equal(pkg.dependencies?.yaml, undefined);
+  assert.ok(pkg.devDependencies?.yaml, "yaml must be a devDependency");
 });

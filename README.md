@@ -29,15 +29,21 @@ npm start
 
 ## Production deploys
 
-Production ships when a semver tag matching `v*.*.*` (for example `v1.0.0`) is pushed. Publishing a GitHub Release pushes that tag, and the workflow does not listen for the release event, so the tag deploys once. `workflow_dispatch` deploys only when the ref is a `v*` tag. Pushes to `main` or any other branch, and pull request commits, do not deploy to production.
+Production ships when a stable semver tag matching `vX.Y.Z` (for example `v1.0.0`) is pushed. Pre-release tags such as `v1.0.0-rc.1` are rejected. Publishing a GitHub Release pushes that tag, and the workflow does not listen for the release event, so the tag deploys once. `workflow_dispatch` deploys only when the ref is a `v*` tag. Pushes to `main` or any other branch, and pull request commits, do not deploy to production.
 
-`vercel.json` sets `git.deploymentEnabled` to `false`, so Vercel’s Git integration does not build from commits. `.github/workflows/deploy-release.yml` is the only production path: it checks out the tag and runs `vercel deploy --prod --yes` with `VERCEL_ORG_ID` and `VERCEL_PROJECT_ID` set on that command and `--scope fieldsintelligence`. Pull request previews run in `.github/workflows/pr-preview.yml`.
+`vercel.json` sets `git.deploymentEnabled` to `false`, so Vercel’s Git integration does not build from commits. `.github/workflows/deploy-release.yml` is the only production path: a no-secrets verify job checks out the tag, then a deploy job runs `vercel deploy --prod --yes --scope fieldsintelligence` with `VERCEL_TOKEN`, `VERCEL_ORG_ID`, and `VERCEL_PROJECT_ID` on that step `env:`. Pull request previews run in `.github/workflows/pr-preview.yml`. Fork and Dependabot pull requests skip the preview deploy.
+
+Rollback is a manual redeploy of an older production tag. Run `workflow_dispatch` on that tag ref. Details are in `docs/deploy.md`.
 
 These Actions secrets must be set on the repository before a release can ship (Full Stack sets them):
 
 - `VERCEL_TOKEN`
 - `VERCEL_ORG_ID`
 - `VERCEL_PROJECT_ID`
+
+## Install scripts
+
+Installs use npm `11.19.1`. The `unrs-resolver@1.12.2` postinstall is explicitly denied; see `docs/npm-install-scripts.md`.
 
 ## Stack
 
