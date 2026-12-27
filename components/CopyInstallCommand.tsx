@@ -2,13 +2,38 @@
 
 import { useState } from "react";
 
-export function CopyInstallCommand({
-  command,
-  toolTitle,
-}: {
-  command: string;
-  toolTitle: string;
-}) {
+function CopyIcon() {
+  return (
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 24 24"
+      className="h-4 w-4"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.75"
+    >
+      <rect x="8.25" y="8.25" width="10.5" height="10.5" rx="2" />
+      <rect x="5.25" y="5.25" width="10.5" height="10.5" rx="2" />
+    </svg>
+  );
+}
+
+function CheckIcon() {
+  return (
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 24 24"
+      className="h-4 w-4"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+    >
+      <path d="M5 12.5 9.5 17 19 7.5" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+export function CopyInstallCommand({ command }: { command: string }) {
   const [copied, setCopied] = useState(false);
 
   const copy = async () => {
@@ -25,14 +50,11 @@ export function CopyInstallCommand({
     <button
       type="button"
       onClick={copy}
-      className="shrink-0 rounded-lg border border-line bg-chalk px-3 py-2 text-sm font-medium text-navy transition-colors hover:border-navy/25 hover:bg-paper"
-      aria-label={
-        copied
-          ? `Copied install command for ${toolTitle}`
-          : `Copy install command for ${toolTitle}`
-      }
+      title={copied ? "Copied" : "Copy install command"}
+      aria-label={copied ? "Copied" : "Copy install command"}
+      className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-line bg-chalk text-navy transition-colors hover:border-navy/25 hover:bg-paper focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brass"
     >
-      {copied ? "Copied" : "Copy"}
+      {copied ? <CheckIcon /> : <CopyIcon />}
     </button>
   );
 }

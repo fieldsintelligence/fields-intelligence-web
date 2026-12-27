@@ -25,11 +25,24 @@ const FI_TOKEN_INSTALL = "curl -fsSL https://fieldsintelligence.com/install/fi-t
 const FI_TOKEN_NOTE = "macOS & Linux · verifies SHA-256 checksums";
 const FI_TOKEN_REPO = "https://github.com/fieldsintelligence/fi-token";
 
+const PAGE_HEADING = "Fields Intelligence Tooling";
+const REMOVED_SUBTEXT =
+  "Install a Fields Intelligence tool, then use it from your own terminal. Each entry lists what the tool does and the command that installs it.";
+const REMOVED_HEADING = "Command-line tools from Fields Intelligence.";
+
 const BUILT = join(ROOT, ".next", "server", "app");
-const BUILT_HOME = join(BUILT, "index.html");
 const BUILT_TOOLS = join(BUILT, "tools.html");
+const BUILT_PAGES = [
+  "index.html",
+  "how-it-works.html",
+  "blog.html",
+  "contact.html",
+  "tools.html",
+  "blog/a-backdoor-for-the-price-of-lunch.html",
+  "_not-found.html",
+];
 const IN_CI = process.env.CI === "true";
-const HAS_BUILD = existsSync(BUILT_HOME) && existsSync(BUILT_TOOLS);
+const HAS_BUILD = BUILT_PAGES.every((rel) => existsSync(join(BUILT, rel)));
 const skipWithoutBuild = !HAS_BUILD && !IN_CI && "no .next build output (run `npm run build` first)";
 
 function decode(text: string): string {
@@ -99,6 +112,10 @@ test("source: /tools page metadata, canonical, and catalog-driven markup", () =>
   assert.match(page, /\bTOOLS\b/, "page does not render from TOOLS");
   assert.equal(page.includes(FI_TOKEN_INSTALL), false, "install command must live in the catalog, not page markup");
   assert.ok(!/["']use client["']/.test(page), "tools page must stay a server component");
+  assert.ok(page.includes(PAGE_HEADING), `page heading is not exactly ${PAGE_HEADING}`);
+  assert.equal(page.includes(REMOVED_HEADING), false, "page still uses the command-line heading");
+  assert.equal(page.includes(REMOVED_SUBTEXT), false, "page still has the install sub-text");
+  assert.equal(/command-line tools/i.test(page), false, "page copy still restricts tooling to the command line");
 });
 
 test("source: sitemap lists /tools", () => {
@@ -171,25 +188,58 @@ test("tools page renders the live catalog", async () => {
   const page = await importRepo("app/tools/page.tsx");
   const html = renderToStaticMarkup(React.createElement(page.default));
   const text = visibleText(html);
-  assert.ok(text.includes("Tools"), "page is missing the Tools heading");
+  assert.ok(text.includes(PAGE_HEADING), "page is missing the Fields Intelligence Tooling heading");
+  assert.equal(text.includes(REMOVED_HEADING), false, "page still shows the command-line heading");
+  assert.equal(text.includes(REMOVED_SUBTEXT), false, "page still shows the install sub-text");
   assert.ok(text.includes(FI_TOKEN_TITLE), "page is missing fi-token");
   assert.ok(text.includes(FI_TOKEN_BRIEF), "page is missing the fi-token brief");
   assert.ok(text.includes(FI_TOKEN_DESCRIPTION), "page is missing the fi-token description");
   assert.ok(html.includes(FI_TOKEN_INSTALL), "page is missing the exact install command");
 });
 
+test("copy control is an icon-only button with accessible labels", async () => {
+  const src = read("components/CopyInstallCommand.tsx");
+  assert.match(src, /type="button"/);
+  assert.match(src, /aria-label=\{copied \? "Copied" : "Copy install command"\}/);
+  assert.match(src, /title=\{copied \? "Copied" : "Copy install command"\}/);
+  assert.match(src, /<svg\b/, "copy control is missing an inline SVG");
+  assert.equal(/>\s*Copy\s*</.test(src), false, "copy control still shows Copy text");
+  assert.equal(/>\s*Copied\s*</.test(src), false, "copy control still shows Copied text");
+  assert.match(src, /focus-visible:/, "copy control is missing keyboard focus styling");
+
+  const { ToolCatalog } = await importRepo("components/ToolCatalog.tsx");
+  const { TOOLS } = await importRepo("lib/tools.ts");
+  const html = renderToStaticMarkup(React.createElement(ToolCatalog, { tools: TOOLS }));
+  const button = /<button\b[^>]*>[\s\S]*?<\/button>/.exec(html)?.[0] ?? "";
+  assert.ok(button, "catalog is missing the copy button");
+  assert.match(button, /type="button"/);
+  assert.match(button, /aria-label="Copy install command"/);
+  assert.match(button, /title="Copy install command"/);
+  assert.match(button, /<svg\b/);
+  assert.equal(visibleText(button), "", "copy button still exposes visible text");
+});
+
 test(
-  "built homepage header and mobile nav include Tools -> /tools",
+  "built pages: header includes Tools -> /tools",
   { skip: skipWithoutBuild },
   () => {
     assert.ok(HAS_BUILD, "CI=true but .next build output is missing");
-    const html = readFileSync(BUILT_HOME, "utf8");
-    const headerLinks = anchors(block(html, "header"));
-    const tools = headerLinks.filter((link) => link.text === "Tools");
-    assert.ok(tools.length >= 1, "built header is missing a Tools tab");
-    for (const link of tools) {
-      assert.equal(link.href, TOOLS_HREF);
+    const problems: string[] = [];
+    for (const rel of BUILT_PAGES) {
+      const html = readFileSync(join(BUILT, rel), "utf8");
+      const headerLinks = anchors(block(html, "header"));
+      const tools = headerLinks.filter((link) => link.text === "Tools");
+      if (tools.length < 1) {
+        problems.push(`${rel} header is missing a Tools tab`);
+        continue;
+      }
+      for (const link of tools) {
+        if (link.href !== TOOLS_HREF && link.href !== "/tools") {
+          problems.push(`${rel} Tools href is ${JSON.stringify(link.href)}`);
+        }
+      }
     }
+    assert.deepEqual(problems, []);
   },
 );
 
@@ -200,12 +250,17 @@ test(
     assert.ok(HAS_BUILD, "CI=true but .next build output is missing");
     const html = readFileSync(BUILT_TOOLS, "utf8");
     const text = visibleText(html);
+    assert.ok(text.includes(PAGE_HEADING), "built /tools is missing Fields Intelligence Tooling");
+    assert.equal(text.includes(REMOVED_HEADING), false, "built /tools still has the command-line heading");
+    assert.equal(text.includes(REMOVED_SUBTEXT), false, "built /tools still has the install sub-text");
     assert.ok(text.includes(FI_TOKEN_TITLE), "built /tools is missing fi-token");
     assert.ok(text.includes(FI_TOKEN_BRIEF), "built /tools is missing the brief");
     assert.ok(text.includes(FI_TOKEN_DESCRIPTION), "built /tools is missing the description");
     assert.ok(html.includes(FI_TOKEN_INSTALL), "built /tools is missing the install command");
     assert.match(html, /<title>Tools · Fields Intelligence<\/title>/);
     assert.match(html, /rel="canonical" href="https:\/\/fieldsintelligence.com\/tools"/);
+    assert.match(html, /aria-label="Copy install command"/);
+    assert.equal(/command-line tools/i.test(html), false, "built /tools still restricts tooling to the command line");
     const headerTools = anchors(block(html, "header")).filter((link) => link.text === "Tools");
     assert.ok(headerTools.length >= 1, "built /tools header is missing Tools");
     assert.equal(headerTools[0]?.href, TOOLS_HREF);

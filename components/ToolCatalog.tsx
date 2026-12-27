@@ -19,7 +19,7 @@ export function ToolCatalog({ tools = TOOLS }: { tools?: readonly Tool[] }) {
               <pre className="min-w-0 flex-1 overflow-x-auto whitespace-pre-wrap break-all rounded-lg border border-line bg-chalk px-4 py-3 font-mono text-sm leading-relaxed text-navy">
                 <code>{tool.installCommand}</code>
               </pre>
-              <CopyInstallCommand command={tool.installCommand} toolTitle={tool.title} />
+              <CopyInstallCommand command={tool.installCommand} />
             </div>
             <p className="mt-2 text-sm text-slate">{tool.installNote}</p>
             <p className="mt-3 text-sm">
