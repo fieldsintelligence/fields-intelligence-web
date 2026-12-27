@@ -23,6 +23,7 @@ const SECTION_TABS: ReadonlyArray<readonly [string, string]> = [
 
 const FOOTER_UNCHANGED: ReadonlyArray<readonly [string, string]> = [
   ["https://fieldsintelligence.com/how-it-works", "How it works"],
+  ["https://fieldsintelligence.com/tools", "Tools"],
   ["https://blog.fieldsintelligence.com", "Blog"],
   ["https://fieldsintelligence.com/contact", "Contact"],
 ];
