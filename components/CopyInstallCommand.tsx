@@ -33,8 +33,15 @@ function CheckIcon() {
   );
 }
 
-export function CopyInstallCommand({ command }: { command: string }) {
+export function CopyInstallCommand({
+  command,
+  platform,
+}: {
+  command: string;
+  platform: string;
+}) {
   const [copied, setCopied] = useState(false);
+  const copyLabel = `Copy ${platform} install command`;
 
   const copy = async () => {
     try {
@@ -50,8 +57,8 @@ export function CopyInstallCommand({ command }: { command: string }) {
     <button
       type="button"
       onClick={copy}
-      title={copied ? "Copied" : "Copy install command"}
-      aria-label={copied ? "Copied" : "Copy install command"}
+      title={copied ? "Copied" : copyLabel}
+      aria-label={copied ? "Copied" : copyLabel}
       className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-navy transition-colors hover:bg-paper focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brass"
     >
       {copied ? <CheckIcon /> : <CopyIcon />}

@@ -83,6 +83,10 @@ function copyLabel(platform: string): string {
   return `Copy ${platform} install command`;
 }
 
+function encodedCopyLabel(platform: string): string {
+  return copyLabel(platform).replace(/&/g, "&amp;");
+}
+
 type CatalogInstall = { platform: string; command: string };
 type CatalogTool = {
   id: string;
@@ -226,7 +230,7 @@ test("catalog renders multiple tools in the same format", async () => {
       assert.ok(html.includes(install.command), `missing install command for ${tool.title}`);
       assert.match(
         html,
-        new RegExp(`aria-label="${copyLabel(install.platform).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}"`),
+        new RegExp(`aria-label="${encodedCopyLabel(install.platform).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}"`),
         `missing copy label for ${tool.title} ${install.platform}`,
       );
     }
@@ -275,8 +279,8 @@ test("copy control is an icon-only button with accessible labels", async () => {
   for (const [index, install] of FI_TOKEN_INSTALLS.entries()) {
     const button = buttons[index] ?? "";
     assert.match(button, /type="button"/);
-    assert.match(button, new RegExp(`aria-label="${copyLabel(install.platform).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}"`));
-    assert.match(button, new RegExp(`title="${copyLabel(install.platform).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}"`));
+    assert.match(button, new RegExp(`aria-label="${encodedCopyLabel(install.platform).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}"`));
+    assert.match(button, new RegExp(`title="${encodedCopyLabel(install.platform).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}"`));
     assert.match(button, /<svg\b/);
     assert.equal(visibleText(button), "", "copy button still exposes visible text");
   }
@@ -284,7 +288,7 @@ test("copy control is an icon-only button with accessible labels", async () => {
 
 function commandContainer(html: string, command: string, platform: string): string {
   const commandAt = html.indexOf(command);
-  const buttonAt = html.indexOf(`aria-label="${copyLabel(platform)}"`);
+  const buttonAt = html.indexOf(`aria-label="${encodedCopyLabel(platform)}"`);
   assert.ok(commandAt >= 0, `missing install command ${command}`);
   assert.ok(buttonAt >= 0, `missing copy button for ${platform}`);
   const start = html.lastIndexOf("<div", Math.min(commandAt, buttonAt));
@@ -323,7 +327,7 @@ test("each copy button sits inside the same rounded container as its install com
     assert.match(box, /rounded-lg/);
     assert.match(box, /border/);
     assert.ok(box.includes(install.command), `command container is missing the ${install.platform} install command`);
-    assert.match(box, new RegExp(`aria-label="${copyLabel(install.platform).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}"`));
+    assert.match(box, new RegExp(`aria-label="${encodedCopyLabel(install.platform).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}"`));
     assert.match(box, /<button\b/);
     const button = /<button\b[^>]*>/.exec(box)?.[0] ?? "";
     assert.equal(/\bborder\b/.test(button), false, "embedded copy button still has a border class");
@@ -377,7 +381,7 @@ test(
       assert.ok(html.includes(install.command), `built /tools is missing the ${install.platform} install command`);
       assert.match(
         html,
-        new RegExp(`aria-label="${copyLabel(install.platform).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}"`),
+        new RegExp(`aria-label="${encodedCopyLabel(install.platform).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}"`),
       );
     }
     assert.ok(text.includes(FI_TOKEN_NOTE), "built /tools is missing the install note");

@@ -45,6 +45,11 @@ const nextConfig: NextConfig = {
         destination: "https://raw.githubusercontent.com/fieldsintelligence/fi-token/main/install.sh",
         permanent: false,
       },
+      {
+        source: "/install/fi-token.ps1",
+        destination: "https://raw.githubusercontent.com/fieldsintelligence/fi-token/main/install.ps1",
+        permanent: false,
+      },
     ];
   },
   async headers() {
