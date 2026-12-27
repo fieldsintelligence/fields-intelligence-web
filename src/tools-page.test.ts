@@ -1,0 +1,213 @@
+import assert from "node:assert/strict";
+import { existsSync, readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { dirname, join } from "node:path";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { importRepo } from "./support/blog-render.mjs";
+
+// Tools tab and /tools catalog. The page is data-driven from lib/tools.ts so
+// later Fields Intelligence tools can be added as catalog entries.
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
+const read = (rel: string): string => readFileSync(join(ROOT, rel), "utf8");
+const require = createRequire(import.meta.url);
+const React = require("react");
+const { renderToStaticMarkup } = require("react-dom/server");
+
+const APEX = "https://fieldsintelligence.com";
+const TOOLS_HREF = `${APEX}/tools`;
+const FI_TOKEN_TITLE = "fi-token";
+const FI_TOKEN_BRIEF = "Standalone OIDC sign-in helper for CLI clients and harnesses.";
+const FI_TOKEN_DESCRIPTION =
+  "fi-token handles browser-based OIDC PKCE sign-in, stores your refresh token in your OS keychain (macOS Keychain, Linux Secret Service, or Windows Credential Manager), and prints short-lived bearer tokens for any harness or CLI that needs one—keeping credentials out of the model and chat.";
+const FI_TOKEN_INSTALL = "curl -fsSL https://fieldsintelligence.com/install/fi-token.sh | sh";
+const FI_TOKEN_NOTE = "macOS & Linux · verifies SHA-256 checksums";
+const FI_TOKEN_REPO = "https://github.com/fieldsintelligence/fi-token";
+
+const BUILT = join(ROOT, ".next", "server", "app");
+const BUILT_HOME = join(BUILT, "index.html");
+const BUILT_TOOLS = join(BUILT, "tools.html");
+const IN_CI = process.env.CI === "true";
+const HAS_BUILD = existsSync(BUILT_HOME) && existsSync(BUILT_TOOLS);
+const skipWithoutBuild = !HAS_BUILD && !IN_CI && "no .next build output (run `npm run build` first)";
+
+function decode(text: string): string {
+  return text
+    .replace(/&amp;/g, "&")
+    .replace(/&#x27;|&#39;/g, "'")
+    .replace(/&quot;/g, '"')
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">");
+}
+
+function anchors(html: string): { href: string; text: string }[] {
+  return [...html.matchAll(/<a\b([^>]*)>([\s\S]*?)<\/a>/g)].map((match) => ({
+    href: decode(/href="([^"]*)"/.exec(match[1])?.[1] ?? ""),
+    text: decode(match[2].replace(/<[^>]+>/g, "")).replace(/\s+/g, " ").trim(),
+  }));
+}
+
+function block(html: string, tag: "header" | "footer" | "nav"): string {
+  const start = html.indexOf(`<${tag}`);
+  const end = html.indexOf(`</${tag}>`);
+  assert.ok(start >= 0 && end > start, `missing <${tag}>`);
+  return html.slice(start, end);
+}
+
+function visibleText(html: string): string {
+  return decode(html.replace(/<[^>]+>/g, " ")).replace(/\s+/g, " ").trim();
+}
+
+test("source: header nav includes a Tools tab pointing at ${site.url}/tools", () => {
+  const site = read("lib/site.ts");
+  const nav = site.match(/export const nav = \[([\s\S]*?)\] as const;/);
+  assert.ok(nav, "lib/site.ts nav array not found");
+  assert.match(
+    nav[1],
+    /\{\s*href:\s*`\$\{site\.url\}\/tools`,\s*label:\s*"Tools"\s*\}/,
+    "nav is missing Tools -> ${site.url}/tools",
+  );
+  const header = read("components/Header.tsx");
+  assert.match(header, /\bnav\.map\b/, "Header does not render the shared nav list");
+  assert.match(header, /aria-label="Primary"/, "desktop nav is missing aria-label Primary");
+  assert.match(header, /aria-label="Mobile"/, "mobile nav is missing aria-label Mobile");
+});
+
+test("source: catalog module exports Tool and TOOLS with only the live fi-token entry", async () => {
+  const catalog = await importRepo("lib/tools.ts");
+  assert.equal(typeof catalog.TOOLS, "object");
+  assert.ok(Array.isArray(catalog.TOOLS), "TOOLS is not an array");
+  assert.equal(catalog.TOOLS.length, 1, "TOOLS should list only the live fi-token entry");
+  const tool = catalog.TOOLS[0];
+  assert.equal(tool.title, FI_TOKEN_TITLE);
+  assert.equal(tool.brief, FI_TOKEN_BRIEF);
+  assert.equal(tool.description, FI_TOKEN_DESCRIPTION);
+  assert.equal(tool.installCommand, FI_TOKEN_INSTALL);
+  assert.equal(tool.installNote, FI_TOKEN_NOTE);
+  assert.equal(tool.repoUrl, FI_TOKEN_REPO);
+  const src = read("lib/tools.ts");
+  assert.match(src, /export (type|interface) Tool\b/, "lib/tools.ts does not export a Tool type");
+  assert.equal(/\bfi\b/.test(src.replace(/fi-token/g, "")), false, "catalog must not add a placeholder fi entry");
+});
+
+test("source: /tools page metadata, canonical, and catalog-driven markup", () => {
+  const page = read("app/tools/page.tsx");
+  assert.match(page, /title:\s*"Tools"/);
+  assert.match(page, /alternates:\s*\{\s*canonical:\s*"\/tools"\s*\}/);
+  assert.match(page, /from "@\/lib\/tools"/, "page does not import the tools catalog");
+  assert.match(page, /\bTOOLS\b/, "page does not render from TOOLS");
+  assert.equal(page.includes(FI_TOKEN_INSTALL), false, "install command must live in the catalog, not page markup");
+  assert.ok(!/["']use client["']/.test(page), "tools page must stay a server component");
+});
+
+test("source: sitemap lists /tools", () => {
+  const sitemap = read("app/sitemap.ts");
+  assert.ok(sitemap.includes("/tools"), "sitemap does not list /tools");
+});
+
+test("source: blog host leaves /tools on this origin", () => {
+  const proxy = read("proxy.ts");
+  assert.match(proxy, /PASSTHROUGH_EXACT = new Set\(\[[^\]]*\/tools/, "proxy does not passthrough /tools");
+});
+
+test("catalog renders fi-token title, brief, description, and install command", async () => {
+  const { ToolCatalog } = await importRepo("components/ToolCatalog.tsx");
+  const { TOOLS } = await importRepo("lib/tools.ts");
+  const html = renderToStaticMarkup(React.createElement(ToolCatalog, { tools: TOOLS }));
+  const text = visibleText(html);
+  assert.ok(text.includes(FI_TOKEN_TITLE), "catalog is missing fi-token title");
+  assert.ok(text.includes(FI_TOKEN_BRIEF), "catalog is missing fi-token brief");
+  assert.ok(text.includes(FI_TOKEN_DESCRIPTION), "catalog is missing fi-token description");
+  assert.ok(html.includes(FI_TOKEN_INSTALL), "catalog is missing the exact install command");
+  assert.ok(text.includes(FI_TOKEN_NOTE), "catalog is missing the install note");
+  assert.ok(
+    anchors(html).some((link) => link.href === FI_TOKEN_REPO),
+    "catalog is missing the fi-token repository link",
+  );
+  assert.match(html, /<pre\b/, "install command is not in a code block");
+  assert.match(html, /<code\b/, "install command is not marked up as code");
+});
+
+test("catalog renders multiple tools in the same format", async () => {
+  const { ToolCatalog } = await importRepo("components/ToolCatalog.tsx");
+  const tools = [
+    {
+      id: "alpha",
+      title: "alpha-tool",
+      brief: "First sample helper.",
+      description: "Alpha handles the first sample workflow for CLI clients.",
+      installCommand: "curl -fsSL https://example.test/install/alpha.sh | sh",
+      installNote: "macOS & Linux · sample",
+      repoUrl: "https://github.com/example/alpha-tool",
+    },
+    {
+      id: "beta",
+      title: "beta-tool",
+      brief: "Second sample helper.",
+      description: "Beta handles the second sample workflow for CLI clients.",
+      installCommand: "curl -fsSL https://example.test/install/beta.sh | sh",
+      installNote: "macOS & Linux · sample",
+      repoUrl: "https://github.com/example/beta-tool",
+    },
+  ];
+  const html = renderToStaticMarkup(React.createElement(ToolCatalog, { tools }));
+  const text = visibleText(html);
+  for (const tool of tools) {
+    assert.ok(text.includes(tool.title), `missing title ${tool.title}`);
+    assert.ok(text.includes(tool.brief), `missing brief ${tool.brief}`);
+    assert.ok(text.includes(tool.description), `missing description ${tool.description}`);
+    assert.ok(html.includes(tool.installCommand), `missing install command for ${tool.title}`);
+    assert.ok(
+      anchors(html).some((link) => link.href === tool.repoUrl),
+      `missing repo link for ${tool.title}`,
+    );
+  }
+  const articles = [...html.matchAll(/<article\b/g)];
+  assert.equal(articles.length, 2, "each catalog tool should render as its own article");
+});
+
+test("tools page renders the live catalog", async () => {
+  const page = await importRepo("app/tools/page.tsx");
+  const html = renderToStaticMarkup(React.createElement(page.default));
+  const text = visibleText(html);
+  assert.ok(text.includes("Tools"), "page is missing the Tools heading");
+  assert.ok(text.includes(FI_TOKEN_TITLE), "page is missing fi-token");
+  assert.ok(text.includes(FI_TOKEN_BRIEF), "page is missing the fi-token brief");
+  assert.ok(text.includes(FI_TOKEN_DESCRIPTION), "page is missing the fi-token description");
+  assert.ok(html.includes(FI_TOKEN_INSTALL), "page is missing the exact install command");
+});
+
+test(
+  "built homepage header and mobile nav include Tools -> /tools",
+  { skip: skipWithoutBuild },
+  () => {
+    assert.ok(HAS_BUILD, "CI=true but .next build output is missing");
+    const html = readFileSync(BUILT_HOME, "utf8");
+    const headerLinks = anchors(block(html, "header"));
+    const tools = headerLinks.filter((link) => link.text === "Tools");
+    assert.ok(tools.length >= 1, "built header is missing a Tools tab");
+    for (const link of tools) {
+      assert.equal(link.href, TOOLS_HREF);
+    }
+  },
+);
+
+test(
+  "built /tools renders fi-token copy, install command, metadata, and Tools nav",
+  { skip: skipWithoutBuild },
+  () => {
+    assert.ok(HAS_BUILD, "CI=true but .next build output is missing");
+    const html = readFileSync(BUILT_TOOLS, "utf8");
+    const text = visibleText(html);
+    assert.ok(text.includes(FI_TOKEN_TITLE), "built /tools is missing fi-token");
+    assert.ok(text.includes(FI_TOKEN_BRIEF), "built /tools is missing the brief");
+    assert.ok(text.includes(FI_TOKEN_DESCRIPTION), "built /tools is missing the description");
+    assert.ok(html.includes(FI_TOKEN_INSTALL), "built /tools is missing the install command");
+    assert.match(html, /<title>Tools · Fields Intelligence<\/title>/);
+    assert.match(html, /rel="canonical" href="https:\/\/fieldsintelligence.com\/tools"/);
+    const headerTools = anchors(block(html, "header")).filter((link) => link.text === "Tools");
+    assert.ok(headerTools.length >= 1, "built /tools header is missing Tools");
+    assert.equal(headerTools[0]?.href, TOOLS_HREF);
+  },
+);

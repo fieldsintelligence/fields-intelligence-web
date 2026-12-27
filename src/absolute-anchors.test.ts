@@ -140,6 +140,15 @@ test("blog host: each header tab resolves to the apex", { skip: skipWithoutBuild
         problems.push(`${base} "${label}" resolves to ${resolved.href}`);
       }
     }
+    const tools = links.filter((link) => link.text === "Tools");
+    if (tools.length !== 1) {
+      problems.push(`${base} header has ${tools.length} "Tools" tabs`);
+    } else {
+      const resolved = new URL(tools[0].href, base);
+      if (resolved.hostname !== APEX_HOST || resolved.pathname !== "/tools") {
+        problems.push(`${base} "Tools" resolves to ${resolved.href}`);
+      }
+    }
   }
   assert.deepEqual(problems, []);
 });

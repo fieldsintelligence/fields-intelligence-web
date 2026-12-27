@@ -21,6 +21,7 @@ const NAV_SOURCE: ReadonlyArray<readonly [string, string]> = [
   ["`${site.url}/#use-cases`", "Industry fit"],
   ["`${site.url}/#blog`", "Blog"],
   ["`${site.url}/#founder`", "Founder"],
+  ["`${site.url}/tools`", "Tools"],
 ];
 const NAV_BUILT: ReadonlyArray<readonly [string, string]> = [
   [`${APEX}/#problem`, "The problem"],
@@ -28,11 +29,13 @@ const NAV_BUILT: ReadonlyArray<readonly [string, string]> = [
   [`${APEX}/#use-cases`, "Industry fit"],
   [`${APEX}/#blog`, "Blog"],
   [`${APEX}/#founder`, "Founder"],
+  [`${APEX}/tools`, "Tools"],
 ];
 const FOOTER_SOURCE: ReadonlyArray<readonly [string, string]> = [
   ["`${site.url}/#sovereign`", "Trust boundary"],
   ["`${site.url}/#use-cases`", "Industry fit"],
   ["`${site.url}/how-it-works`", "How it works"],
+  ["`${site.url}/tools`", "Tools"],
   ["site.blogUrl", "Blog"],
   ["`${site.url}/contact`", "Contact"],
 ];
@@ -40,6 +43,7 @@ const FOOTER_BUILT: ReadonlyArray<readonly [string, string]> = [
   [`${APEX}/#sovereign`, "Trust boundary"],
   [`${APEX}/#use-cases`, "Industry fit"],
   [`${APEX}/how-it-works`, "How it works"],
+  [`${APEX}/tools`, "Tools"],
   ["https://blog.fieldsintelligence.com", "Blog"],
   [`${APEX}/contact`, "Contact"],
 ];
@@ -137,7 +141,7 @@ test('no source file under app, components or lib reads "Where it fits"', () => 
   assert.deepEqual(hits, []);
 });
 
-test("header nav is exactly the five tabs, labels, hrefs and order", () => {
+test("header nav is exactly the six tabs, labels, hrefs and order", () => {
   assert.deepEqual(navSource(), NAV_SOURCE.map(([href, label]) => [href, label]));
   const src = read("lib/site.ts");
   assert.match(
@@ -199,7 +203,7 @@ test("built homepage: header tabs and footer anchors, labels and order", { skip:
   assert.ok(HAS_BUILD, "CI=true but .next build output is missing");
   const html = readFileSync(BUILT_HOME, "utf8");
   const header = anchors(block(html, "header"))
-    .filter((link) => homeAnchorId(link.href) !== null)
+    .filter((link) => homeAnchorId(link.href) !== null || link.text === "Tools")
     .map((link) => [link.href, link.text]);
   assert.deepEqual(header, NAV_BUILT.map(([href, label]) => [href, label]));
   const footer = anchors(footerSiteList(block(html, "footer"))).map((link) => [link.href, link.text]);

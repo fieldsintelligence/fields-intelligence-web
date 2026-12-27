@@ -24,6 +24,8 @@ export const nav = [
   // Homepage Blog section. Absolute apex, so the tab works from the blog host too.
   { href: `${site.url}/#blog`, label: "Blog" },
   { href: `${site.url}/#founder`, label: "Founder" },
+  // Absolute apex, so the tab works from the blog host too.
+  { href: `${site.url}/tools`, label: "Tools" },
 ] as const;
 
 // Footer "On this site" links. Homepage anchors reuse the same absolute
@@ -33,6 +35,7 @@ export const footerNav = [
   { href: `${site.url}/#sovereign`, label: "Trust boundary" },
   { href: `${site.url}/#use-cases`, label: "Industry fit" },
   { href: `${site.url}/how-it-works`, label: "How it works" },
+  { href: `${site.url}/tools`, label: "Tools" },
   { href: site.blogUrl, label: "Blog" },
   { href: `${site.url}/contact`, label: "Contact" },
 ] as const;
