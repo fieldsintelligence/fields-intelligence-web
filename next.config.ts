@@ -38,6 +38,15 @@ function contentSecurityPolicy(): string {
 
 const nextConfig: NextConfig = {
   reactStrictMode: true,
+  async redirects() {
+    return [
+      {
+        source: "/install/fi-token.sh",
+        destination: "https://raw.githubusercontent.com/fieldsintelligence/fi-token/main/install.sh",
+        permanent: false,
+      },
+    ];
+  },
   async headers() {
     return [
       {
