@@ -21,8 +21,15 @@ const FI_TOKEN_TITLE = "fi-token";
 const FI_TOKEN_BRIEF = "Standalone OIDC sign-in helper for CLI clients and harnesses.";
 const FI_TOKEN_DESCRIPTION =
   "fi-token handles browser-based OIDC PKCE sign-in, stores your refresh token in your OS keychain (macOS Keychain, Linux Secret Service, or Windows Credential Manager), and prints short-lived bearer tokens for any harness or CLI that needs one—keeping credentials out of the model and chat.";
-const FI_TOKEN_INSTALL = "curl -fsSL https://fieldsintelligence.com/install/fi-token.sh | sh";
-const FI_TOKEN_NOTE = "macOS & Linux · verifies SHA-256 checksums";
+const FI_TOKEN_UNIX_PLATFORM = "macOS & Linux";
+const FI_TOKEN_UNIX_INSTALL = "curl -fsSL https://fieldsintelligence.com/install/fi-token.sh | sh";
+const FI_TOKEN_WINDOWS_PLATFORM = "Windows (PowerShell)";
+const FI_TOKEN_WINDOWS_INSTALL = "irm https://fieldsintelligence.com/install/fi-token.ps1 | iex";
+const FI_TOKEN_INSTALLS = [
+  { platform: FI_TOKEN_UNIX_PLATFORM, command: FI_TOKEN_UNIX_INSTALL },
+  { platform: FI_TOKEN_WINDOWS_PLATFORM, command: FI_TOKEN_WINDOWS_INSTALL },
+] as const;
+const FI_TOKEN_NOTE = "macOS, Linux, and Windows · verifies SHA-256 checksums";
 const FI_TOKEN_REPO = "https://github.com/fieldsintelligence/fi-token";
 
 const PAGE_HEADING = "Fields Intelligence Tooling";
@@ -72,6 +79,25 @@ function visibleText(html: string): string {
   return decode(html.replace(/<[^>]+>/g, " ")).replace(/\s+/g, " ").trim();
 }
 
+function copyLabel(platform: string): string {
+  return `Copy ${platform} install command`;
+}
+
+function encodedCopyLabel(platform: string): string {
+  return copyLabel(platform).replace(/&/g, "&amp;");
+}
+
+type CatalogInstall = { platform: string; command: string };
+type CatalogTool = {
+  id: string;
+  title: string;
+  brief: string;
+  description: string;
+  installCommands: readonly CatalogInstall[];
+  installNote: string;
+  repoUrl: string;
+};
+
 test("source: header nav includes a Tools tab pointing at ${site.url}/tools", () => {
   const site = read("lib/site.ts");
   const nav = site.match(/export const nav = \[([\s\S]*?)\] as const;/);
@@ -92,15 +118,21 @@ test("source: catalog module exports Tool and TOOLS with only the live fi-token 
   assert.equal(typeof catalog.TOOLS, "object");
   assert.ok(Array.isArray(catalog.TOOLS), "TOOLS is not an array");
   assert.equal(catalog.TOOLS.length, 1, "TOOLS should list only the live fi-token entry");
-  const tool = catalog.TOOLS[0];
+  const tool = catalog.TOOLS[0] as CatalogTool;
   assert.equal(tool.title, FI_TOKEN_TITLE);
   assert.equal(tool.brief, FI_TOKEN_BRIEF);
   assert.equal(tool.description, FI_TOKEN_DESCRIPTION);
-  assert.equal(tool.installCommand, FI_TOKEN_INSTALL);
+  assert.ok(Array.isArray(tool.installCommands), "fi-token must expose installCommands");
+  assert.equal(tool.installCommands.length, 2, "fi-token should list macOS/Linux and Windows commands");
+  assert.deepEqual(
+    tool.installCommands.map((entry) => ({ platform: entry.platform, command: entry.command })),
+    FI_TOKEN_INSTALLS.map((entry) => ({ platform: entry.platform, command: entry.command })),
+  );
   assert.equal(tool.installNote, FI_TOKEN_NOTE);
   assert.equal(tool.repoUrl, FI_TOKEN_REPO);
   const src = read("lib/tools.ts");
   assert.match(src, /export (type|interface) Tool\b/, "lib/tools.ts does not export a Tool type");
+  assert.match(src, /installCommands/, "lib/tools.ts must keep install commands as a list");
   assert.equal(/\bfi\b/.test(src.replace(/fi-token/g, "")), false, "catalog must not add a placeholder fi entry");
 });
 
@@ -110,7 +142,8 @@ test("source: /tools page metadata, canonical, and catalog-driven markup", () =>
   assert.match(page, /alternates:\s*\{\s*canonical:\s*"\/tools"\s*\}/);
   assert.match(page, /from "@\/lib\/tools"/, "page does not import the tools catalog");
   assert.match(page, /\bTOOLS\b/, "page does not render from TOOLS");
-  assert.equal(page.includes(FI_TOKEN_INSTALL), false, "install command must live in the catalog, not page markup");
+  assert.equal(page.includes(FI_TOKEN_UNIX_INSTALL), false, "install command must live in the catalog, not page markup");
+  assert.equal(page.includes(FI_TOKEN_WINDOWS_INSTALL), false, "Windows install command must live in the catalog, not page markup");
   assert.ok(!/["']use client["']/.test(page), "tools page must stay a server component");
   assert.ok(page.includes(PAGE_HEADING), `page heading is not exactly ${PAGE_HEADING}`);
   assert.equal(page.includes(REMOVED_HEADING), false, "page still uses the command-line heading");
@@ -128,7 +161,7 @@ test("source: blog host leaves /tools on this origin", () => {
   assert.match(proxy, /PASSTHROUGH_EXACT = new Set\(\[[^\]]*\/tools/, "proxy does not passthrough /tools");
 });
 
-test("catalog renders fi-token title, brief, description, and install command", async () => {
+test("catalog renders fi-token title, brief, description, and both install commands", async () => {
   const { ToolCatalog } = await importRepo("components/ToolCatalog.tsx");
   const { TOOLS } = await importRepo("lib/tools.ts");
   const html = renderToStaticMarkup(React.createElement(ToolCatalog, { tools: TOOLS }));
@@ -136,7 +169,10 @@ test("catalog renders fi-token title, brief, description, and install command", 
   assert.ok(text.includes(FI_TOKEN_TITLE), "catalog is missing fi-token title");
   assert.ok(text.includes(FI_TOKEN_BRIEF), "catalog is missing fi-token brief");
   assert.ok(text.includes(FI_TOKEN_DESCRIPTION), "catalog is missing fi-token description");
-  assert.ok(html.includes(FI_TOKEN_INSTALL), "catalog is missing the exact install command");
+  for (const install of FI_TOKEN_INSTALLS) {
+    assert.ok(text.includes(install.platform), `catalog is missing the ${install.platform} label`);
+    assert.ok(html.includes(install.command), `catalog is missing the ${install.platform} install command`);
+  }
   assert.ok(text.includes(FI_TOKEN_NOTE), "catalog is missing the install note");
   assert.ok(
     anchors(html).some((link) => link.href === FI_TOKEN_REPO),
@@ -148,13 +184,18 @@ test("catalog renders fi-token title, brief, description, and install command", 
 
 test("catalog renders multiple tools in the same format", async () => {
   const { ToolCatalog } = await importRepo("components/ToolCatalog.tsx");
-  const tools = [
+  const tools: CatalogTool[] = [
     {
       id: "alpha",
       title: "alpha-tool",
       brief: "First sample helper.",
       description: "Alpha handles the first sample workflow for CLI clients.",
-      installCommand: "curl -fsSL https://example.test/install/alpha.sh | sh",
+      installCommands: [
+        {
+          platform: "macOS & Linux",
+          command: "curl -fsSL https://example.test/install/alpha.sh | sh",
+        },
+      ],
       installNote: "macOS & Linux · sample",
       repoUrl: "https://github.com/example/alpha-tool",
     },
@@ -163,8 +204,17 @@ test("catalog renders multiple tools in the same format", async () => {
       title: "beta-tool",
       brief: "Second sample helper.",
       description: "Beta handles the second sample workflow for CLI clients.",
-      installCommand: "curl -fsSL https://example.test/install/beta.sh | sh",
-      installNote: "macOS & Linux · sample",
+      installCommands: [
+        {
+          platform: "macOS & Linux",
+          command: "curl -fsSL https://example.test/install/beta.sh | sh",
+        },
+        {
+          platform: "Windows (PowerShell)",
+          command: "irm https://example.test/install/beta.ps1 | iex",
+        },
+      ],
+      installNote: "macOS, Linux, and Windows · sample",
       repoUrl: "https://github.com/example/beta-tool",
     },
   ];
@@ -174,7 +224,16 @@ test("catalog renders multiple tools in the same format", async () => {
     assert.ok(text.includes(tool.title), `missing title ${tool.title}`);
     assert.ok(text.includes(tool.brief), `missing brief ${tool.brief}`);
     assert.ok(text.includes(tool.description), `missing description ${tool.description}`);
-    assert.ok(html.includes(tool.installCommand), `missing install command for ${tool.title}`);
+    assert.ok(text.includes(tool.installNote), `missing install note for ${tool.title}`);
+    for (const install of tool.installCommands) {
+      assert.ok(text.includes(install.platform), `missing ${install.platform} label for ${tool.title}`);
+      assert.ok(html.includes(install.command), `missing install command for ${tool.title}`);
+      assert.match(
+        html,
+        new RegExp(`aria-label="${encodedCopyLabel(install.platform).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}"`),
+        `missing copy label for ${tool.title} ${install.platform}`,
+      );
+    }
     assert.ok(
       anchors(html).some((link) => link.href === tool.repoUrl),
       `missing repo link for ${tool.title}`,
@@ -182,6 +241,8 @@ test("catalog renders multiple tools in the same format", async () => {
   }
   const articles = [...html.matchAll(/<article\b/g)];
   assert.equal(articles.length, 2, "each catalog tool should render as its own article");
+  const commandBoxes = [...html.matchAll(/rounded-lg border border-line bg-chalk/g)];
+  assert.equal(commandBoxes.length, 3, "each install command should render in its own command box");
 });
 
 test("tools page renders the live catalog", async () => {
@@ -194,14 +255,17 @@ test("tools page renders the live catalog", async () => {
   assert.ok(text.includes(FI_TOKEN_TITLE), "page is missing fi-token");
   assert.ok(text.includes(FI_TOKEN_BRIEF), "page is missing the fi-token brief");
   assert.ok(text.includes(FI_TOKEN_DESCRIPTION), "page is missing the fi-token description");
-  assert.ok(html.includes(FI_TOKEN_INSTALL), "page is missing the exact install command");
+  for (const install of FI_TOKEN_INSTALLS) {
+    assert.ok(html.includes(install.command), `page is missing the ${install.platform} install command`);
+  }
 });
 
 test("copy control is an icon-only button with accessible labels", async () => {
   const src = read("components/CopyInstallCommand.tsx");
   assert.match(src, /type="button"/);
-  assert.match(src, /aria-label=\{copied \? "Copied" : "Copy install command"\}/);
-  assert.match(src, /title=\{copied \? "Copied" : "Copy install command"\}/);
+  assert.match(src, /Copy \$\{platform\} install command/);
+  assert.match(src, /aria-label=\{copied \? "Copied" : copyLabel\}/);
+  assert.match(src, /title=\{copied \? "Copied" : copyLabel\}/);
   assert.match(src, /<svg\b/, "copy control is missing an inline SVG");
   assert.equal(/>\s*Copy\s*</.test(src), false, "copy control still shows Copy text");
   assert.equal(/>\s*Copied\s*</.test(src), false, "copy control still shows Copied text");
@@ -210,20 +274,23 @@ test("copy control is an icon-only button with accessible labels", async () => {
   const { ToolCatalog } = await importRepo("components/ToolCatalog.tsx");
   const { TOOLS } = await importRepo("lib/tools.ts");
   const html = renderToStaticMarkup(React.createElement(ToolCatalog, { tools: TOOLS }));
-  const button = /<button\b[^>]*>[\s\S]*?<\/button>/.exec(html)?.[0] ?? "";
-  assert.ok(button, "catalog is missing the copy button");
-  assert.match(button, /type="button"/);
-  assert.match(button, /aria-label="Copy install command"/);
-  assert.match(button, /title="Copy install command"/);
-  assert.match(button, /<svg\b/);
-  assert.equal(visibleText(button), "", "copy button still exposes visible text");
+  const buttons = [...html.matchAll(/<button\b[^>]*>[\s\S]*?<\/button>/g)].map((match) => match[0]);
+  assert.equal(buttons.length, FI_TOKEN_INSTALLS.length, "each install command needs its own copy button");
+  for (const [index, install] of FI_TOKEN_INSTALLS.entries()) {
+    const button = buttons[index] ?? "";
+    assert.match(button, /type="button"/);
+    assert.match(button, new RegExp(`aria-label="${encodedCopyLabel(install.platform).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}"`));
+    assert.match(button, new RegExp(`title="${encodedCopyLabel(install.platform).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}"`));
+    assert.match(button, /<svg\b/);
+    assert.equal(visibleText(button), "", "copy button still exposes visible text");
+  }
 });
 
-function commandContainer(html: string, command: string): string {
+function commandContainer(html: string, command: string, platform: string): string {
   const commandAt = html.indexOf(command);
-  const buttonAt = html.indexOf('aria-label="Copy install command"');
-  assert.ok(commandAt >= 0, "missing install command");
-  assert.ok(buttonAt >= 0, "missing copy button");
+  const buttonAt = html.indexOf(`aria-label="${encodedCopyLabel(platform)}"`);
+  assert.ok(commandAt >= 0, `missing install command ${command}`);
+  assert.ok(buttonAt >= 0, `missing copy button for ${platform}`);
   const start = html.lastIndexOf("<div", Math.min(commandAt, buttonAt));
   assert.ok(start >= 0, "missing command container");
   let depth = 0;
@@ -237,7 +304,7 @@ function commandContainer(html: string, command: string): string {
   assert.fail("unterminated command container");
 }
 
-test("copy button is inside the same rounded container as the install command", async () => {
+test("each copy button sits inside the same rounded container as its install command", async () => {
   const catalogSrc = read("components/ToolCatalog.tsx");
   const copySrc = read("components/CopyInstallCommand.tsx");
   assert.match(
@@ -255,19 +322,21 @@ test("copy button is inside the same rounded container as the install command", 
   const { ToolCatalog } = await importRepo("components/ToolCatalog.tsx");
   const { TOOLS } = await importRepo("lib/tools.ts");
   const html = renderToStaticMarkup(React.createElement(ToolCatalog, { tools: TOOLS }));
-  const box = commandContainer(html, FI_TOKEN_INSTALL);
-  assert.match(box, /rounded-lg/);
-  assert.match(box, /border/);
-  assert.ok(box.includes(FI_TOKEN_INSTALL), "command container is missing the install command");
-  assert.match(box, /aria-label="Copy install command"/);
-  assert.match(box, /<button\b/);
+  for (const install of FI_TOKEN_INSTALLS) {
+    const box = commandContainer(html, install.command, install.platform);
+    assert.match(box, /rounded-lg/);
+    assert.match(box, /border/);
+    assert.ok(box.includes(install.command), `command container is missing the ${install.platform} install command`);
+    assert.match(box, new RegExp(`aria-label="${encodedCopyLabel(install.platform).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}"`));
+    assert.match(box, /<button\b/);
+    const button = /<button\b[^>]*>/.exec(box)?.[0] ?? "";
+    assert.equal(/\bborder\b/.test(button), false, "embedded copy button still has a border class");
+  }
   assert.equal(
     /flex flex-col gap-3 sm:flex-row/.test(html),
     false,
     "copy button is still rendered in a separate box beside the command",
   );
-  const button = /<button\b[^>]*>/.exec(box)?.[0] ?? "";
-  assert.equal(/\bborder\b/.test(button), false, "embedded copy button still has a border class");
 });
 
 test(
@@ -295,7 +364,7 @@ test(
 );
 
 test(
-  "built /tools renders fi-token copy, install command, metadata, and Tools nav",
+  "built /tools renders fi-token copy, both install commands, metadata, and Tools nav",
   { skip: skipWithoutBuild },
   () => {
     assert.ok(HAS_BUILD, "CI=true but .next build output is missing");
@@ -307,10 +376,17 @@ test(
     assert.ok(text.includes(FI_TOKEN_TITLE), "built /tools is missing fi-token");
     assert.ok(text.includes(FI_TOKEN_BRIEF), "built /tools is missing the brief");
     assert.ok(text.includes(FI_TOKEN_DESCRIPTION), "built /tools is missing the description");
-    assert.ok(html.includes(FI_TOKEN_INSTALL), "built /tools is missing the install command");
+    for (const install of FI_TOKEN_INSTALLS) {
+      assert.ok(text.includes(install.platform), `built /tools is missing the ${install.platform} label`);
+      assert.ok(html.includes(install.command), `built /tools is missing the ${install.platform} install command`);
+      assert.match(
+        html,
+        new RegExp(`aria-label="${encodedCopyLabel(install.platform).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}"`),
+      );
+    }
+    assert.ok(text.includes(FI_TOKEN_NOTE), "built /tools is missing the install note");
     assert.match(html, /<title>Tools · Fields Intelligence<\/title>/);
     assert.match(html, /rel="canonical" href="https:\/\/fieldsintelligence.com\/tools"/);
-    assert.match(html, /aria-label="Copy install command"/);
     assert.equal(/command-line tools/i.test(html), false, "built /tools still restricts tooling to the command line");
     const headerTools = anchors(block(html, "header")).filter((link) => link.text === "Tools");
     assert.ok(headerTools.length >= 1, "built /tools header is missing Tools");
