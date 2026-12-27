@@ -1,4 +1,4 @@
-import { CopyInstallCommand } from "@/components/CopyInstallCommand";
+import { InstallCommandBox } from "@/components/InstallCommandBox";
 import { TOOLS, type Tool } from "@/lib/tools";
 
 export function ToolCatalog({ tools = TOOLS }: { tools?: readonly Tool[] }) {
@@ -14,20 +14,10 @@ export function ToolCatalog({ tools = TOOLS }: { tools?: readonly Tool[] }) {
           </h2>
           <p className="mt-2 text-lg text-navy">{tool.brief}</p>
           <p className="mt-4 max-w-3xl leading-relaxed text-slate">{tool.description}</p>
-          <div className="mt-6 space-y-4">
-            {tool.installCommands.map((install) => (
-              <div key={`${tool.id}-${install.platform}`}>
-                <p className="mb-2 text-sm font-medium text-navy">{install.platform}</p>
-                <div className="flex items-center justify-between gap-3 rounded-lg border border-line bg-chalk px-4 py-2">
-                  <pre className="min-w-0 flex-1 overflow-x-auto whitespace-nowrap font-mono text-sm leading-relaxed text-navy">
-                    <code>{install.command}</code>
-                  </pre>
-                  <CopyInstallCommand command={install.command} platform={install.platform} />
-                </div>
-              </div>
-            ))}
-            <p className="text-sm text-slate">{tool.installNote}</p>
-            <p className="text-sm">
+          <div className="mt-6">
+            <InstallCommandBox commands={tool.installCommands} />
+            <p className="mt-2 text-sm text-slate">{tool.installNote}</p>
+            <p className="mt-3 text-sm">
               <a
                 href={tool.repoUrl}
                 rel="noreferrer"
