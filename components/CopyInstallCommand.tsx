@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 function CopyIcon() {
   return (
@@ -42,6 +42,10 @@ export function CopyInstallCommand({
 }) {
   const [copied, setCopied] = useState(false);
   const copyLabel = `Copy ${platform} install command`;
+
+  useEffect(() => {
+    setCopied(false);
+  }, [command, platform]);
 
   const copy = async () => {
     try {
