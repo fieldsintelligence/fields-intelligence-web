@@ -52,7 +52,7 @@ export function CopyInstallCommand({ command }: { command: string }) {
       onClick={copy}
       title={copied ? "Copied" : "Copy install command"}
       aria-label={copied ? "Copied" : "Copy install command"}
-      className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-line bg-chalk text-navy transition-colors hover:border-navy/25 hover:bg-paper focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brass"
+      className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-navy transition-colors hover:bg-paper focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brass"
     >
       {copied ? <CheckIcon /> : <CopyIcon />}
     </button>

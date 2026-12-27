@@ -219,6 +219,57 @@ test("copy control is an icon-only button with accessible labels", async () => {
   assert.equal(visibleText(button), "", "copy button still exposes visible text");
 });
 
+function commandContainer(html: string, command: string): string {
+  const commandAt = html.indexOf(command);
+  const buttonAt = html.indexOf('aria-label="Copy install command"');
+  assert.ok(commandAt >= 0, "missing install command");
+  assert.ok(buttonAt >= 0, "missing copy button");
+  const start = html.lastIndexOf("<div", Math.min(commandAt, buttonAt));
+  assert.ok(start >= 0, "missing command container");
+  let depth = 0;
+  for (let i = start; i < html.length; i += 1) {
+    if (html.startsWith("<div", i)) depth += 1;
+    if (html.startsWith("</div>", i)) {
+      depth -= 1;
+      if (depth === 0) return html.slice(start, i + "</div>".length);
+    }
+  }
+  assert.fail("unterminated command container");
+}
+
+test("copy button is inside the same rounded container as the install command", async () => {
+  const catalogSrc = read("components/ToolCatalog.tsx");
+  const copySrc = read("components/CopyInstallCommand.tsx");
+  assert.match(
+    catalogSrc,
+    /flex items-center justify-between gap-3 rounded-lg border/,
+    "install command and copy button are not in one rounded flex container",
+  );
+  assert.match(catalogSrc, /overflow-x-auto/, "install command cannot scroll horizontally");
+  assert.equal(
+    /border border-line/.test(copySrc),
+    false,
+    "copy button still has its own outer border",
+  );
+
+  const { ToolCatalog } = await importRepo("components/ToolCatalog.tsx");
+  const { TOOLS } = await importRepo("lib/tools.ts");
+  const html = renderToStaticMarkup(React.createElement(ToolCatalog, { tools: TOOLS }));
+  const box = commandContainer(html, FI_TOKEN_INSTALL);
+  assert.match(box, /rounded-lg/);
+  assert.match(box, /border/);
+  assert.ok(box.includes(FI_TOKEN_INSTALL), "command container is missing the install command");
+  assert.match(box, /aria-label="Copy install command"/);
+  assert.match(box, /<button\b/);
+  assert.equal(
+    /flex flex-col gap-3 sm:flex-row/.test(html),
+    false,
+    "copy button is still rendered in a separate box beside the command",
+  );
+  const button = /<button\b[^>]*>/.exec(box)?.[0] ?? "";
+  assert.equal(/\bborder\b/.test(button), false, "embedded copy button still has a border class");
+});
+
 test(
   "built pages: header includes Tools -> /tools",
   { skip: skipWithoutBuild },

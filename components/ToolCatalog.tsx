@@ -15,8 +15,8 @@ export function ToolCatalog({ tools = TOOLS }: { tools?: readonly Tool[] }) {
           <p className="mt-2 text-lg text-navy">{tool.brief}</p>
           <p className="mt-4 max-w-3xl leading-relaxed text-slate">{tool.description}</p>
           <div className="mt-6">
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-start">
-              <pre className="min-w-0 flex-1 overflow-x-auto whitespace-pre-wrap break-all rounded-lg border border-line bg-chalk px-4 py-3 font-mono text-sm leading-relaxed text-navy">
+            <div className="flex items-center justify-between gap-3 rounded-lg border border-line bg-chalk px-4 py-2">
+              <pre className="min-w-0 flex-1 overflow-x-auto whitespace-nowrap font-mono text-sm leading-relaxed text-navy">
                 <code>{tool.installCommand}</code>
               </pre>
               <CopyInstallCommand command={tool.installCommand} />
