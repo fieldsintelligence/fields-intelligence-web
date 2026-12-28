@@ -3,7 +3,7 @@ import { ToolCatalog } from "@/components/ToolCatalog";
 import { TOOLS } from "@/lib/tools";
 
 const DESCRIPTION =
-  "Fields Intelligence tooling. fi-token is a standalone OIDC sign-in helper for CLI clients and harnesses.";
+  "Fields Intelligence tooling. fi-auth is a standalone OIDC sign-in helper for CLI clients and harnesses.";
 
 export const metadata: Metadata = {
   title: "Tools",

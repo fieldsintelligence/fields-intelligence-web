@@ -17,20 +17,20 @@ const { renderToStaticMarkup } = require("react-dom/server");
 
 const APEX = "https://fieldsintelligence.com";
 const TOOLS_HREF = `${APEX}/tools`;
-const FI_TOKEN_TITLE = "fi-token";
-const FI_TOKEN_BRIEF = "Standalone OIDC sign-in helper for CLI clients and harnesses.";
-const FI_TOKEN_DESCRIPTION =
-  "fi-token handles browser-based OIDC PKCE sign-in, stores your refresh token in your OS keychain (macOS Keychain, Linux Secret Service, or Windows Credential Manager), and prints short-lived bearer tokens for any harness or CLI that needs one—keeping credentials out of the model and chat.";
-const FI_TOKEN_UNIX_PLATFORM = "macOS & Linux";
-const FI_TOKEN_UNIX_INSTALL = "curl -fsSL https://fieldsintelligence.com/install/fi-token.sh | sh";
-const FI_TOKEN_WINDOWS_PLATFORM = "Windows";
-const FI_TOKEN_WINDOWS_INSTALL = "irm https://fieldsintelligence.com/install/fi-token.ps1 | iex";
-const FI_TOKEN_INSTALLS = [
-  { platform: FI_TOKEN_UNIX_PLATFORM, command: FI_TOKEN_UNIX_INSTALL },
-  { platform: FI_TOKEN_WINDOWS_PLATFORM, command: FI_TOKEN_WINDOWS_INSTALL },
+const FI_AUTH_TITLE = "fi-auth";
+const FI_AUTH_BRIEF = "Standalone OIDC sign-in helper for CLI clients and harnesses.";
+const FI_AUTH_DESCRIPTION =
+  "fi-auth handles browser-based OIDC PKCE sign-in, stores your refresh token in your OS keychain (macOS Keychain, Linux Secret Service, or Windows Credential Manager), and prints short-lived bearer tokens for any harness or CLI that needs one—keeping credentials out of the model and chat.";
+const FI_AUTH_UNIX_PLATFORM = "macOS & Linux";
+const FI_AUTH_UNIX_INSTALL = "curl -fsSL https://fieldsintelligence.com/install/fi-auth.sh | sh";
+const FI_AUTH_WINDOWS_PLATFORM = "Windows";
+const FI_AUTH_WINDOWS_INSTALL = "irm https://fieldsintelligence.com/install/fi-auth.ps1 | iex";
+const FI_AUTH_INSTALLS = [
+  { platform: FI_AUTH_UNIX_PLATFORM, command: FI_AUTH_UNIX_INSTALL },
+  { platform: FI_AUTH_WINDOWS_PLATFORM, command: FI_AUTH_WINDOWS_INSTALL },
 ] as const;
-const FI_TOKEN_NOTE = "macOS, Linux, and Windows · verifies SHA-256 checksums";
-const FI_TOKEN_REPO = "https://github.com/fieldsintelligence/fi-token";
+const FI_AUTH_NOTE = "macOS, Linux, and Windows · verifies SHA-256 checksums";
+const FI_AUTH_REPO = "https://github.com/fieldsintelligence/fi-auth";
 
 const PAGE_HEADING = "Fields Intelligence Tooling";
 const REMOVED_SUBTEXT =
@@ -162,28 +162,29 @@ test("source: header nav includes a Tools tab pointing at ${site.url}/tools", ()
   assert.match(header, /aria-label="Mobile"/, "mobile nav is missing aria-label Mobile");
 });
 
-test("source: catalog module exports Tool and TOOLS with only the live fi-token entry", async () => {
+test("source: catalog module exports Tool and TOOLS with only the live fi-auth entry", async () => {
   const catalog = await importRepo("lib/tools.ts");
   assert.equal(typeof catalog.TOOLS, "object");
   assert.ok(Array.isArray(catalog.TOOLS), "TOOLS is not an array");
-  assert.equal(catalog.TOOLS.length, 1, "TOOLS should list only the live fi-token entry");
+  assert.equal(catalog.TOOLS.length, 1, "TOOLS should list only the live fi-auth entry");
   const tool = catalog.TOOLS[0] as CatalogTool;
-  assert.equal(tool.title, FI_TOKEN_TITLE);
-  assert.equal(tool.brief, FI_TOKEN_BRIEF);
-  assert.equal(tool.description, FI_TOKEN_DESCRIPTION);
-  assert.ok(Array.isArray(tool.installCommands), "fi-token must expose installCommands");
-  assert.equal(tool.installCommands.length, 2, "fi-token should list macOS/Linux and Windows commands");
+  assert.equal(tool.id, FI_AUTH_TITLE);
+  assert.equal(tool.title, FI_AUTH_TITLE);
+  assert.equal(tool.brief, FI_AUTH_BRIEF);
+  assert.equal(tool.description, FI_AUTH_DESCRIPTION);
+  assert.ok(Array.isArray(tool.installCommands), "fi-auth must expose installCommands");
+  assert.equal(tool.installCommands.length, 2, "fi-auth should list macOS/Linux and Windows commands");
   assert.deepEqual(
     tool.installCommands.map((entry) => ({ platform: entry.platform, command: entry.command })),
-    FI_TOKEN_INSTALLS.map((entry) => ({ platform: entry.platform, command: entry.command })),
+    FI_AUTH_INSTALLS.map((entry) => ({ platform: entry.platform, command: entry.command })),
   );
-  assert.equal(tool.installNote, FI_TOKEN_NOTE);
-  assert.equal(tool.repoUrl, FI_TOKEN_REPO);
+  assert.equal(tool.installNote, FI_AUTH_NOTE);
+  assert.equal(tool.repoUrl, FI_AUTH_REPO);
   const src = read("lib/tools.ts");
   assert.match(src, /export (type|interface) Tool\b/, "lib/tools.ts does not export a Tool type");
   assert.match(src, /installCommands/, "lib/tools.ts must keep install commands as a list");
   assert.match(src, /export function detectInstallPlatform\b/, "lib/tools.ts must export detectInstallPlatform");
-  assert.equal(/\bfi\b/.test(src.replace(/fi-token/g, "")), false, "catalog must not add a placeholder fi entry");
+  assert.equal(/\bfi\b/.test(src.replace(/fi-auth/g, "")), false, "catalog must not add a placeholder fi entry");
 });
 
 test("source: /tools page metadata, canonical, and catalog-driven markup", () => {
@@ -192,8 +193,8 @@ test("source: /tools page metadata, canonical, and catalog-driven markup", () =>
   assert.match(page, /alternates:\s*\{\s*canonical:\s*"\/tools"\s*\}/);
   assert.match(page, /from "@\/lib\/tools"/, "page does not import the tools catalog");
   assert.match(page, /\bTOOLS\b/, "page does not render from TOOLS");
-  assert.equal(page.includes(FI_TOKEN_UNIX_INSTALL), false, "install command must live in the catalog, not page markup");
-  assert.equal(page.includes(FI_TOKEN_WINDOWS_INSTALL), false, "Windows install command must live in the catalog, not page markup");
+  assert.equal(page.includes(FI_AUTH_UNIX_INSTALL), false, "install command must live in the catalog, not page markup");
+  assert.equal(page.includes(FI_AUTH_WINDOWS_INSTALL), false, "Windows install command must live in the catalog, not page markup");
   assert.ok(!/["']use client["']/.test(page), "tools page must stay a server component");
   assert.ok(page.includes(PAGE_HEADING), `page heading is not exactly ${PAGE_HEADING}`);
   assert.equal(page.includes(REMOVED_HEADING), false, "page still uses the command-line heading");
@@ -233,33 +234,33 @@ test("source: install tabs detect OS in a client effect and keep macOS & Linux a
   );
 });
 
-test("catalog renders fi-token title, brief, description, platform tabs, and the default macOS & Linux command", async () => {
+test("catalog renders fi-auth title, brief, description, platform tabs, and the default macOS & Linux command", async () => {
   const { ToolCatalog } = await importRepo("components/ToolCatalog.tsx");
   const { TOOLS } = await importRepo("lib/tools.ts");
   const html = renderToStaticMarkup(React.createElement(ToolCatalog, { tools: TOOLS }));
   const text = visibleText(html);
-  assert.ok(text.includes(FI_TOKEN_TITLE), "catalog is missing fi-token title");
-  assert.ok(text.includes(FI_TOKEN_BRIEF), "catalog is missing fi-token brief");
-  assert.ok(text.includes(FI_TOKEN_DESCRIPTION), "catalog is missing fi-token description");
-  assert.ok(text.includes(FI_TOKEN_UNIX_PLATFORM), "catalog is missing the macOS & Linux tab");
-  assert.ok(text.includes(FI_TOKEN_WINDOWS_PLATFORM), "catalog is missing the Windows tab");
-  assert.ok(html.includes(FI_TOKEN_UNIX_INSTALL), "static catalog HTML must show the macOS & Linux install command");
+  assert.ok(text.includes(FI_AUTH_TITLE), "catalog is missing fi-auth title");
+  assert.ok(text.includes(FI_AUTH_BRIEF), "catalog is missing fi-auth brief");
+  assert.ok(text.includes(FI_AUTH_DESCRIPTION), "catalog is missing fi-auth description");
+  assert.ok(text.includes(FI_AUTH_UNIX_PLATFORM), "catalog is missing the macOS & Linux tab");
+  assert.ok(text.includes(FI_AUTH_WINDOWS_PLATFORM), "catalog is missing the Windows tab");
+  assert.ok(html.includes(FI_AUTH_UNIX_INSTALL), "static catalog HTML must show the macOS & Linux install command");
   assert.equal(
-    html.includes(FI_TOKEN_WINDOWS_INSTALL),
+    html.includes(FI_AUTH_WINDOWS_INSTALL),
     false,
     "static catalog HTML must not show the Windows command before a tab switch",
   );
-  assert.ok(text.includes(FI_TOKEN_NOTE), "catalog is missing the install note");
+  assert.ok(text.includes(FI_AUTH_NOTE), "catalog is missing the install note");
   assert.ok(
-    anchors(html).some((link) => link.href === FI_TOKEN_REPO),
-    "catalog is missing the fi-token repository link",
+    anchors(html).some((link) => link.href === FI_AUTH_REPO),
+    "catalog is missing the fi-auth repository link",
   );
   assert.match(html, /<pre\b/, "install command is not in a code block");
   assert.match(html, /<code\b/, "install command is not marked up as code");
-  assert.equal(commandBoxes(html).length, 1, "fi-token should render one unified install command box");
-  assert.match(html, /role="tablist"/, "fi-token is missing a platform tablist");
+  assert.equal(commandBoxes(html).length, 1, "fi-auth should render one unified install command box");
+  assert.match(html, /role="tablist"/, "fi-auth is missing a platform tablist");
   const tabs = tabButtons(html);
-  assert.equal(tabs.length, 2, "fi-token should render two platform tabs");
+  assert.equal(tabs.length, 2, "fi-auth should render two platform tabs");
   assert.match(tabs[0] ?? "", /aria-selected="true"/);
   assert.match(tabs[1] ?? "", /aria-selected="false"/);
   assert.match(html, /role="tabpanel"/);
@@ -348,12 +349,12 @@ test("tools page renders the live catalog", async () => {
   assert.ok(text.includes(PAGE_HEADING), "page is missing the Fields Intelligence Tooling heading");
   assert.equal(text.includes(REMOVED_HEADING), false, "page still shows the command-line heading");
   assert.equal(text.includes(REMOVED_SUBTEXT), false, "page still shows the install sub-text");
-  assert.ok(text.includes(FI_TOKEN_TITLE), "page is missing fi-token");
-  assert.ok(text.includes(FI_TOKEN_BRIEF), "page is missing the fi-token brief");
-  assert.ok(text.includes(FI_TOKEN_DESCRIPTION), "page is missing the fi-token description");
-  assert.ok(text.includes(FI_TOKEN_UNIX_PLATFORM), "page is missing the macOS & Linux tab");
-  assert.ok(text.includes(FI_TOKEN_WINDOWS_PLATFORM), "page is missing the Windows tab");
-  assert.ok(html.includes(FI_TOKEN_UNIX_INSTALL), "page is missing the default macOS & Linux install command");
+  assert.ok(text.includes(FI_AUTH_TITLE), "page is missing fi-auth");
+  assert.ok(text.includes(FI_AUTH_BRIEF), "page is missing the fi-auth brief");
+  assert.ok(text.includes(FI_AUTH_DESCRIPTION), "page is missing the fi-auth description");
+  assert.ok(text.includes(FI_AUTH_UNIX_PLATFORM), "page is missing the macOS & Linux tab");
+  assert.ok(text.includes(FI_AUTH_WINDOWS_PLATFORM), "page is missing the Windows tab");
+  assert.ok(html.includes(FI_AUTH_UNIX_INSTALL), "page is missing the default macOS & Linux install command");
   assert.equal(commandBoxes(html).length, 1, "tools page should render one unified install command box");
 });
 
@@ -375,8 +376,8 @@ test("copy control is an icon-only button with accessible labels", async () => {
   assert.equal(buttons.length, 1, "the unified install command box needs one copy button");
   const button = buttons[0] ?? "";
   assert.match(button, /type="button"/);
-  assert.match(button, new RegExp(`aria-label="${escapeRegExp(encodedCopyLabel(FI_TOKEN_UNIX_PLATFORM))}"`));
-  assert.match(button, new RegExp(`title="${escapeRegExp(encodedCopyLabel(FI_TOKEN_UNIX_PLATFORM))}"`));
+  assert.match(button, new RegExp(`aria-label="${escapeRegExp(encodedCopyLabel(FI_AUTH_UNIX_PLATFORM))}"`));
+  assert.match(button, new RegExp(`title="${escapeRegExp(encodedCopyLabel(FI_AUTH_UNIX_PLATFORM))}"`));
   assert.match(button, /<svg\b/);
   assert.equal(visibleText(button), "", "copy button still exposes visible text");
   assert.match(button, /<rect\b/, "copy button is missing the twin-boxes SVG");
@@ -403,15 +404,15 @@ test("the copy button sits inside the same rounded container as the active insta
   const { ToolCatalog } = await importRepo("components/ToolCatalog.tsx");
   const { TOOLS } = await importRepo("lib/tools.ts");
   const html = renderToStaticMarkup(React.createElement(ToolCatalog, { tools: TOOLS }));
-  const box = commandContainer(html, FI_TOKEN_UNIX_INSTALL, FI_TOKEN_UNIX_PLATFORM);
+  const box = commandContainer(html, FI_AUTH_UNIX_INSTALL, FI_AUTH_UNIX_PLATFORM);
   assert.match(box, /rounded-lg/);
   assert.match(box, /border/);
-  assert.ok(box.includes(FI_TOKEN_UNIX_INSTALL), "command container is missing the macOS & Linux install command");
-  assert.match(box, new RegExp(`aria-label="${escapeRegExp(encodedCopyLabel(FI_TOKEN_UNIX_PLATFORM))}"`));
+  assert.ok(box.includes(FI_AUTH_UNIX_INSTALL), "command container is missing the macOS & Linux install command");
+  assert.match(box, new RegExp(`aria-label="${escapeRegExp(encodedCopyLabel(FI_AUTH_UNIX_PLATFORM))}"`));
   assert.match(box, /<button\b/);
   const button = /<button\b[^>]*aria-label="Copy [^"]*"[^>]*>/.exec(box)?.[0] ?? "";
   assert.equal(/\bborder\b/.test(button), false, "embedded copy button still has a border class");
-  assert.equal(commandBoxes(html).length, 1, "fi-token still renders stacked install command boxes");
+  assert.equal(commandBoxes(html).length, 1, "fi-auth still renders stacked install command boxes");
   assert.equal(
     /flex flex-col gap-3 sm:flex-row/.test(html),
     false,
@@ -464,16 +465,16 @@ test("switching tabs switches the displayed command, copies the active command, 
   assert.ok(tablist, "hydrated catalog is missing a tablist");
   const tabs = [...doc.querySelectorAll('[role="tab"]')] as HTMLButtonElement[];
   assert.equal(tabs.length, 2);
-  assert.equal(tabs[0]?.textContent, FI_TOKEN_UNIX_PLATFORM);
-  assert.equal(tabs[1]?.textContent, FI_TOKEN_WINDOWS_PLATFORM);
-  assert.equal(doc.body.textContent?.includes(FI_TOKEN_UNIX_INSTALL), true);
-  assert.equal(doc.body.textContent?.includes(FI_TOKEN_WINDOWS_INSTALL), false);
+  assert.equal(tabs[0]?.textContent, FI_AUTH_UNIX_PLATFORM);
+  assert.equal(tabs[1]?.textContent, FI_AUTH_WINDOWS_PLATFORM);
+  assert.equal(doc.body.textContent?.includes(FI_AUTH_UNIX_INSTALL), true);
+  assert.equal(doc.body.textContent?.includes(FI_AUTH_WINDOWS_INSTALL), false);
 
   await act(async () => {
     tabs[1]?.click();
   });
-  assert.equal(doc.body.textContent?.includes(FI_TOKEN_WINDOWS_INSTALL), true, "Windows tab did not show the PowerShell command");
-  assert.equal(doc.body.textContent?.includes(FI_TOKEN_UNIX_INSTALL), false, "Windows tab still shows the macOS & Linux command");
+  assert.equal(doc.body.textContent?.includes(FI_AUTH_WINDOWS_INSTALL), true, "Windows tab did not show the PowerShell command");
+  assert.equal(doc.body.textContent?.includes(FI_AUTH_UNIX_INSTALL), false, "Windows tab still shows the macOS & Linux command");
   assert.equal(tabs[1]?.getAttribute("aria-selected"), "true");
   assert.equal(tabs[0]?.getAttribute("aria-selected"), "false");
 
@@ -482,18 +483,18 @@ test("switching tabs switches the displayed command, copies the active command, 
   await act(async () => {
     copy.click();
   });
-  assert.deepEqual(writes, [FI_TOKEN_WINDOWS_INSTALL]);
+  assert.deepEqual(writes, [FI_AUTH_WINDOWS_INSTALL]);
   assert.equal(copy.getAttribute("aria-label"), "Copied");
 
   await act(async () => {
     tabs[0]?.click();
   });
   const copyAfterSwitch = doc.querySelector(
-    `button[aria-label="${copyLabel(FI_TOKEN_UNIX_PLATFORM)}"]`,
+    `button[aria-label="${copyLabel(FI_AUTH_UNIX_PLATFORM)}"]`,
   ) as HTMLButtonElement | null;
   assert.ok(copyAfterSwitch, "switching tabs did not reset the Copied checkmark");
-  assert.equal(doc.body.textContent?.includes(FI_TOKEN_UNIX_INSTALL), true);
-  assert.equal(copyAfterSwitch.getAttribute("aria-label"), copyLabel(FI_TOKEN_UNIX_PLATFORM));
+  assert.equal(doc.body.textContent?.includes(FI_AUTH_UNIX_INSTALL), true);
+  assert.equal(copyAfterSwitch.getAttribute("aria-label"), copyLabel(FI_AUTH_UNIX_PLATFORM));
 
   await act(async () => {
     root.unmount();
@@ -525,7 +526,7 @@ test(
 );
 
 test(
-  "built /tools renders fi-token copy, platform tabs, the default install command, metadata, and Tools nav",
+  "built /tools renders fi-auth copy, platform tabs, the default install command, metadata, and Tools nav",
   { skip: skipWithoutBuild },
   () => {
     assert.ok(HAS_BUILD, "CI=true but .next build output is missing");
@@ -534,30 +535,30 @@ test(
     assert.ok(text.includes(PAGE_HEADING), "built /tools is missing Fields Intelligence Tooling");
     assert.equal(text.includes(REMOVED_HEADING), false, "built /tools still has the command-line heading");
     assert.equal(text.includes(REMOVED_SUBTEXT), false, "built /tools still has the install sub-text");
-    assert.ok(text.includes(FI_TOKEN_TITLE), "built /tools is missing fi-token");
-    assert.ok(text.includes(FI_TOKEN_BRIEF), "built /tools is missing the brief");
-    assert.ok(text.includes(FI_TOKEN_DESCRIPTION), "built /tools is missing the description");
-    assert.ok(text.includes(FI_TOKEN_UNIX_PLATFORM), "built /tools is missing the macOS & Linux tab");
-    assert.ok(text.includes(FI_TOKEN_WINDOWS_PLATFORM), "built /tools is missing the Windows tab");
-    assert.ok(html.includes(FI_TOKEN_UNIX_INSTALL), "built /tools is missing the default macOS & Linux install command");
+    assert.ok(text.includes(FI_AUTH_TITLE), "built /tools is missing fi-auth");
+    assert.ok(text.includes(FI_AUTH_BRIEF), "built /tools is missing the brief");
+    assert.ok(text.includes(FI_AUTH_DESCRIPTION), "built /tools is missing the description");
+    assert.ok(text.includes(FI_AUTH_UNIX_PLATFORM), "built /tools is missing the macOS & Linux tab");
+    assert.ok(text.includes(FI_AUTH_WINDOWS_PLATFORM), "built /tools is missing the Windows tab");
+    assert.ok(html.includes(FI_AUTH_UNIX_INSTALL), "built /tools is missing the default macOS & Linux install command");
     const visibleCode = /<code>([^<]*)<\/code>/.exec(html)?.[1] ?? "";
     assert.equal(
       decode(visibleCode),
-      FI_TOKEN_UNIX_INSTALL,
+      FI_AUTH_UNIX_INSTALL,
       "built /tools should show the macOS & Linux command in the visible command box",
     );
     assert.equal(
-      html.includes(`<code>${FI_TOKEN_WINDOWS_INSTALL}</code>`),
+      html.includes(`<code>${FI_AUTH_WINDOWS_INSTALL}</code>`),
       false,
       "built /tools static HTML should keep the Windows command behind the Windows tab",
     );
     assert.match(
       html,
-      new RegExp(`aria-label="${escapeRegExp(encodedCopyLabel(FI_TOKEN_UNIX_PLATFORM))}"`),
+      new RegExp(`aria-label="${escapeRegExp(encodedCopyLabel(FI_AUTH_UNIX_PLATFORM))}"`),
     );
     assert.match(html, /role="tablist"/);
     assert.equal(commandBoxes(html).length, 1, "built /tools should render one unified install command box");
-    assert.ok(text.includes(FI_TOKEN_NOTE), "built /tools is missing the install note");
+    assert.ok(text.includes(FI_AUTH_NOTE), "built /tools is missing the install note");
     assert.match(html, /<title>Tools · Fields Intelligence<\/title>/);
     assert.match(html, /rel="canonical" href="https:\/\/fieldsintelligence.com\/tools"/);
     assert.equal(/command-line tools/i.test(html), false, "built /tools still restricts tooling to the command line");

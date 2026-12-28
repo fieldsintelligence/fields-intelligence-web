@@ -6,19 +6,19 @@ import { fileURLToPath } from "node:url";
 // @ts-ignore -- untyped .mjs test helper
 import { importRepo } from "./support/blog-render.mjs";
 
-// #97 / Windows installer. /install/fi-token.sh and /install/fi-token.ps1 are
-// 307s to the fi-token installers on GitHub so fieldsintelligence/fi-token
+// #97 / Windows installer. /install/fi-auth.sh and /install/fi-auth.ps1 are
+// 307s to the fi-auth installers on GitHub so fieldsintelligence/fi-auth
 // stays the single source of truth.
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const INSTALLERS = [
   {
-    source: "/install/fi-token.sh",
-    destination: "https://raw.githubusercontent.com/fieldsintelligence/fi-token/main/install.sh",
+    source: "/install/fi-auth.sh",
+    destination: "https://raw.githubusercontent.com/fieldsintelligence/fi-auth/main/install.sh",
   },
   {
-    source: "/install/fi-token.ps1",
-    destination: "https://raw.githubusercontent.com/fieldsintelligence/fi-token/main/install.ps1",
+    source: "/install/fi-auth.ps1",
+    destination: "https://raw.githubusercontent.com/fieldsintelligence/fi-auth/main/install.ps1",
   },
 ] as const;
 const MANIFEST = join(ROOT, ".next", "routes-manifest.json");
@@ -44,7 +44,7 @@ const { NextRequest } = await import("next/server");
 const { proxy } = await importRepo("proxy.ts");
 const { site } = await importRepo("lib/site.ts");
 
-test("next.config.ts redirects fi-token installers with permanent: false", async () => {
+test("next.config.ts redirects fi-auth installers with permanent: false", async () => {
   assert.equal(typeof nextConfig.redirects, "function", "next.config.ts must define redirects()");
   const rules = await nextConfig.redirects!();
   for (const installer of INSTALLERS) {
@@ -55,7 +55,7 @@ test("next.config.ts redirects fi-token installers with permanent: false", async
   }
 });
 
-test("proxy.ts does not intercept fi-token installer paths", () => {
+test("proxy.ts does not intercept fi-auth installer paths", () => {
   for (const installer of INSTALLERS) {
     for (const host of [site.domain as string, `www.${site.domain as string}`, site.blogHost as string, "localhost"]) {
       const request = new NextRequest(`https://${host}${installer.source}`, { headers: { host } });
@@ -67,7 +67,7 @@ test("proxy.ts does not intercept fi-token installer paths", () => {
   }
 });
 
-test("vercel.json does not rewrite or redirect fi-token installer paths", () => {
+test("vercel.json does not rewrite or redirect fi-auth installer paths", () => {
   const vercel = JSON.parse(readFileSync(join(ROOT, "vercel.json"), "utf8")) as {
     redirects?: unknown;
     rewrites?: unknown;
@@ -93,7 +93,7 @@ test("vercel.json does not rewrite or redirect fi-token installer paths", () => 
 });
 
 test(
-  "built routes-manifest.json records the fi-token installer 307s",
+  "built routes-manifest.json records the fi-auth installer 307s",
   { skip: skipWithoutBuild },
   () => {
     assert.ok(HAS_MANIFEST, "CI=true but .next/routes-manifest.json is missing: run `npm run build` before `npm test`");

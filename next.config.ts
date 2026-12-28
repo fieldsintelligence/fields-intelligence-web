@@ -41,13 +41,13 @@ const nextConfig: NextConfig = {
   async redirects() {
     return [
       {
-        source: "/install/fi-token.sh",
-        destination: "https://raw.githubusercontent.com/fieldsintelligence/fi-token/main/install.sh",
+        source: "/install/fi-auth.sh",
+        destination: "https://raw.githubusercontent.com/fieldsintelligence/fi-auth/main/install.sh",
         permanent: false,
       },
       {
-        source: "/install/fi-token.ps1",
-        destination: "https://raw.githubusercontent.com/fieldsintelligence/fi-token/main/install.ps1",
+        source: "/install/fi-auth.ps1",
+        destination: "https://raw.githubusercontent.com/fieldsintelligence/fi-auth/main/install.ps1",
         permanent: false,
       },
     ];
