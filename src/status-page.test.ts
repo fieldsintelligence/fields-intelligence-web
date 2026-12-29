@@ -78,7 +78,7 @@ test("latency figure is bold number and ms, with no visible bucket text", () => 
     assert.equal(visible.includes("300 ms or slower"), false, "visible bucket text 300 ms or slower");
     assert.equal(visible.includes("·"), false, "visible latency still includes a bucket separator");
     assert.ok(latency.className.includes("font-bold"), `${ms} ms is not bold`);
-    assert.ok(latency.className.includes("text-lg"), `${ms} ms is not one type-scale step above the service name`);
+    assert.ok(latency.className.includes("text-2xl"), `${ms} ms is not 24px`);
     assert.ok(latency.className.includes(className), `${ms} ms did not use ${className}`);
     assert.match(latency.inner, new RegExp(`class="sr-only"[^>]*>\\s*${bucket}`));
   }

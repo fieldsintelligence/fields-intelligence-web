@@ -135,7 +135,7 @@ export function StatusBoard({ initial }: { initial: StatusPageModel }) {
                       <p className="text-sm text-navy">{STATE_LABEL[monitor.state]}</p>
                     </div>
                   </div>
-                  <p className={`shrink-0 whitespace-nowrap text-lg font-bold tabular-nums ${latency.className}`}>
+                  <p className={`shrink-0 whitespace-nowrap text-2xl font-bold tabular-nums ${latency.className}`}>
                     {latencyText}
                     {monitor.averageResponseMs === null ? null : (
                       <span className="sr-only"> {latency.bucket}</span>
