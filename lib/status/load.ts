@@ -1,9 +1,13 @@
 import { fixturePageModel } from "./fixture";
-import { dailyUptimeRanges, mapUptimeRobotToPage, type StatusPageModel } from "./map";
-import { STATUS_CACHE_MS, STATUS_MONITORS } from "./monitors";
-import { parseGetMonitorsResponse } from "./schema";
-
-const UPTIMEROBOT_GET_MONITORS = "https://api.uptimerobot.com/v2/getMonitors";
+import { mapUptimeRobotToPage, type StatusPageModel } from "./map";
+import {
+  STATUS_CACHE_MS,
+  STATUS_FAILURE_CACHE_MS,
+  STATUS_FETCH_TIMEOUT_MS,
+  STATUS_MONITORS,
+} from "./monitors";
+import type { StatusSource } from "./source";
+import { uptimeRobotV2Source } from "./uptimerobot-v2";
 
 type CacheEntry = {
   expiresAt: number;
@@ -12,75 +16,109 @@ type CacheEntry = {
 
 let cache: CacheEntry | null = null;
 let lastGood: StatusPageModel | null = null;
+let inFlight: Promise<StatusPageModel> | null = null;
+let failureUntil = 0;
+const source: StatusSource = uptimeRobotV2Source;
 
 export function resetStatusCache(): void {
   cache = null;
   lastGood = null;
+  inFlight = null;
+  failureUntil = 0;
 }
 
 function readOnlyKey(): string {
   return process.env.UPTIMEROBOT_API_KEY?.trim() ?? "";
 }
 
-async function fetchHealth(): Promise<Record<string, { status?: string }>> {
+function fixtureAllowed(): boolean {
+  return process.env.VERCEL_ENV !== "production";
+}
+
+async function fetchHealth(): Promise<{
+  health: Record<string, { status?: string }>;
+  failedUrls: Set<string>;
+}> {
   const health: Record<string, { status?: string }> = {};
+  const failedUrls = new Set<string>();
   await Promise.all(
     STATUS_MONITORS.filter((monitor) => monitor.standbyCapable).map(async (monitor) => {
       try {
         const response = await fetch(monitor.url, {
           method: "GET",
-          redirect: "follow",
+          redirect: "error",
           cache: "no-store",
+          signal: AbortSignal.timeout(STATUS_FETCH_TIMEOUT_MS),
         });
-        if (!response.ok) return;
+        if (!response.ok) {
+          failedUrls.add(monitor.url);
+          return;
+        }
         const body = (await response.json()) as { status?: unknown };
         if (typeof body.status === "string") health[monitor.url] = { status: body.status };
+        else failedUrls.add(monitor.url);
       } catch {
-        // Standby is optional. UptimeRobot still decides up versus down.
+        failedUrls.add(monitor.url);
       }
     }),
   );
-  return health;
+  return { health, failedUrls };
 }
 
-async function fetchUptimeRobot(apiKey: string, now: Date): Promise<unknown> {
-  const body = new URLSearchParams({
-    api_key: apiKey,
-    format: "json",
-    response_times: "1",
-    response_times_limit: "1",
-    custom_uptime_ranges: dailyUptimeRanges(now),
-  });
-  const response = await fetch(UPTIMEROBOT_GET_MONITORS, {
-    method: "POST",
-    headers: { "content-type": "application/x-www-form-urlencoded" },
-    body,
-    cache: "no-store",
-  });
-  if (!response.ok) throw new Error("uptimerobot unavailable");
-  const payload = parseGetMonitorsResponse(await response.json());
-  if (!payload) throw new Error("uptimerobot unavailable");
-  return payload;
+function withoutFreshUp(
+  page: StatusPageModel,
+  failedUrls: Set<string>,
+): StatusPageModel {
+  if (failedUrls.size === 0) return page;
+  return {
+    ...page,
+    stale: true,
+    monitors: page.monitors.map((monitor) => {
+      const spec = STATUS_MONITORS.find((item) => item.name === monitor.name);
+      if (!spec || !failedUrls.has(spec.url) || monitor.state !== "up") return monitor;
+      const previous = lastGood?.monitors.find((item) => item.name === monitor.name)?.state;
+      return {
+        ...monitor,
+        state: previous && previous !== "up" ? previous : "standby",
+      };
+    }),
+  };
 }
 
-export async function loadStatus(): Promise<StatusPageModel> {
+async function loadFresh(): Promise<StatusPageModel> {
   const apiKey = readOnlyKey();
   const now = new Date(Date.now());
-  if (!apiKey) return fixturePageModel(now);
+  if (!apiKey) {
+    if (!fixtureAllowed()) {
+      if (lastGood) {
+        const stale = { ...lastGood, stale: true };
+        cache = { expiresAt: Date.now() + STATUS_FAILURE_CACHE_MS, payload: stale };
+        return stale;
+      }
+      throw new Error("status unavailable");
+    }
+    return fixturePageModel(now);
+  }
 
-  if (cache && cache.expiresAt > Date.now()) return cache.payload;
+  if (failureUntil > Date.now() && !lastGood) throw new Error("status unavailable");
 
   try {
-    const payload = await fetchUptimeRobot(apiKey, now);
-    const health = await fetchHealth();
-    const page = mapUptimeRobotToPage(payload, {
+    const payload = await source.readMonitors(apiKey, now);
+    const { health, failedUrls } = await fetchHealth();
+    const mapped = mapUptimeRobotToPage(payload, {
       now,
       health,
-      stale: false,
+      stale: failedUrls.size > 0,
       source: "uptimerobot",
     });
-    cache = { expiresAt: Date.now() + STATUS_CACHE_MS, payload: page };
-    lastGood = page;
+    const page = withoutFreshUp(mapped, failedUrls);
+    if (failedUrls.size === 0) {
+      cache = { expiresAt: Date.now() + STATUS_CACHE_MS, payload: page };
+      lastGood = page;
+      failureUntil = 0;
+      return page;
+    }
+    cache = { expiresAt: Date.now() + STATUS_FAILURE_CACHE_MS, payload: page };
     return page;
   } catch {
     if (lastGood) {
@@ -88,6 +126,16 @@ export async function loadStatus(): Promise<StatusPageModel> {
       cache = { expiresAt: Date.now() + STATUS_CACHE_MS, payload: stale };
       return stale;
     }
+    failureUntil = Date.now() + STATUS_FAILURE_CACHE_MS;
     throw new Error("status unavailable");
   }
+}
+
+export async function loadStatus(): Promise<StatusPageModel> {
+  if (cache && cache.expiresAt > Date.now()) return cache.payload;
+  if (inFlight) return inFlight;
+  inFlight = loadFresh().finally(() => {
+    inFlight = null;
+  });
+  return inFlight;
 }

@@ -196,6 +196,93 @@ test("a malformed list response fails setup without printing the key", async () 
   assertNoKey(out.lines, JSON.stringify(result));
 });
 
+test("setup refuses a nextLink outside the UptimeRobot origin and does not send the key there", async () => {
+  const out = capture();
+  const seen: string[] = [];
+  const result = await setup.runSetup({
+    env: { UPTIMEROBOT_MAIN_KEY: MAIN_KEY },
+    argv: [],
+    fetch: async (input: RequestInfo | URL) => {
+      const url = String(input);
+      seen.push(url);
+      if (!url.startsWith("https://api.uptimerobot.com/")) {
+        return Response.json({ data: [], nextLink: null });
+      }
+      return Response.json({
+        data: [],
+        nextLink: "https://evil.example/steal",
+      });
+    },
+    log: out.log,
+    error: out.error,
+  });
+  assert.equal(result.ok, false);
+  assert.equal(seen.some((url) => url.includes("evil.example")), false);
+  assertNoKey(out.lines, JSON.stringify(result));
+});
+
+test("setup fetches use a timeout", async () => {
+  const out = capture();
+  let sawSignal = false;
+  const result = await setup.runSetup({
+    env: { UPTIMEROBOT_MAIN_KEY: MAIN_KEY },
+    argv: ["--dry-run"],
+    fetch: async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.signal) sawSignal = true;
+      return mockFetch({ existing: matchingExisting(), created: [], updated: [] })(input, init);
+    },
+    log: out.log,
+    error: out.error,
+  });
+  assert.equal(result.ok, true);
+  assert.equal(sawSignal, true);
+  assertNoKey(out.lines);
+});
+
+test("setup fails when a monitor name and URL match different existing monitors", async () => {
+  const existing = matchingExisting();
+  existing[0] = { ...existing[0]!, url: "https://fieldsintelligence.com/other" };
+  existing[1] = { ...existing[1]!, friendlyName: "Public site alias", url: "https://fieldsintelligence.com/" };
+  const out = capture();
+  const result = await setup.runSetup({
+    env: { UPTIMEROBOT_MAIN_KEY: MAIN_KEY },
+    argv: [],
+    fetch: mockFetch({ existing, created: [], updated: [] }),
+    log: out.log,
+    error: out.error,
+  });
+  assert.equal(result.ok, false);
+  assert.match(out.lines.join("\n"), /conflict/i);
+  assertNoKey(out.lines);
+});
+
+test("setup reports a paused monitor", async () => {
+  const existing = matchingExisting();
+  existing[0] = { ...existing[0]!, status: "PAUSED" };
+  const out = capture();
+  const result = await setup.runSetup({
+    env: { UPTIMEROBOT_MAIN_KEY: MAIN_KEY },
+    argv: ["--dry-run"],
+    fetch: mockFetch({ existing, created: [], updated: [] }),
+    log: out.log,
+    error: out.error,
+  });
+  assert.equal(result.ok, true);
+  assert.match(out.lines.join("\n"), /paused/i);
+  assertNoKey(out.lines);
+});
+
+test("desired monitors accept only 200, and Chat also accepts 307", () => {
+  const monitors = setup.desiredMonitors() as { friendlyName: string; successHttpResponseCodes: string[] }[];
+  for (const monitor of monitors) {
+    if (monitor.friendlyName === "Fields Chat") {
+      assert.deepEqual(monitor.successHttpResponseCodes, ["200", "307"]);
+    } else {
+      assert.deepEqual(monitor.successHttpResponseCodes, ["200"]);
+    }
+  }
+});
+
 test("desired monitors use the spec names, URLs, and 5-minute interval", () => {
   const monitors = desired();
   assert.equal(monitors.length, 8);

@@ -1,0 +1,58 @@
+[
+  {
+    "name": "Public site",
+    "url": "https://fieldsintelligence.com/",
+    "followRedirections": true,
+    "standbyCapable": false,
+    "successHttpResponseCodes": ["200"]
+  },
+  {
+    "name": "Fields Chat",
+    "url": "https://chat.fieldsintelligence.com/",
+    "followRedirections": false,
+    "standbyCapable": false,
+    "successHttpResponseCodes": ["200", "307"]
+  },
+  {
+    "name": "fi-auth installer (sh)",
+    "url": "https://fieldsintelligence.com/install/fi-auth.sh",
+    "followRedirections": true,
+    "standbyCapable": false,
+    "successHttpResponseCodes": ["200"]
+  },
+  {
+    "name": "fi-auth installer (ps1)",
+    "url": "https://fieldsintelligence.com/install/fi-auth.ps1",
+    "followRedirections": true,
+    "standbyCapable": false,
+    "successHttpResponseCodes": ["200"]
+  },
+  {
+    "name": "Gateway",
+    "url": "https://ai.fieldsintelligence.com/status/gateway",
+    "followRedirections": true,
+    "standbyCapable": false,
+    "successHttpResponseCodes": ["200"]
+  },
+  {
+    "name": "fields-core",
+    "url": "https://ai.fieldsintelligence.com/status/fields-core",
+    "followRedirections": true,
+    "standbyCapable": true,
+    "successHttpResponseCodes": ["200"]
+  },
+  {
+    "name": "fields-sec",
+    "url": "https://ai.fieldsintelligence.com/status/fields-sec",
+    "followRedirections": true,
+    "standbyCapable": true,
+    "successHttpResponseCodes": ["200"]
+  },
+  {
+    "name": "fields-aux",
+    "url": "https://ai.fieldsintelligence.com/status/fields-aux",
+    "followRedirections": true,
+    "standbyCapable": true,
+    "successHttpResponseCodes": ["200"]
+  }
+]

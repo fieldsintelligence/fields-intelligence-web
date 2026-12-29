@@ -47,7 +47,7 @@ Installs use npm `11.19.1`. The `unrs-resolver@1.12.2` postinstall is explicitly
 
 ## Status page
 
-`/status` shows UptimeRobot checks for the public site, Fields Chat, the fi-auth installers, the gateway, and the model health routes. `/api/status` keeps `UPTIMEROBOT_API_KEY` on the server. When that key is unset, the route returns invented fixture data with `source: "fixture"`.
+`/status` shows UptimeRobot checks for the public site, Fields Chat, the fi-auth installers, the gateway, and the model health routes. `/api/status` keeps `UPTIMEROBOT_API_KEY` on the server. When that key is unset in preview or development, the route returns invented fixture data with `source: "fixture"`. Production never serves the fixture.
 
 Go-live steps are in `docs/status.md`:
 

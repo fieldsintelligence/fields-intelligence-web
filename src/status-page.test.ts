@@ -41,6 +41,27 @@ test("status page states the model latency line and refreshes from /api/status",
   assert.ok(board.includes("Last checked"), "board does not show Last checked");
 });
 
+test("latency colors change at 100 ms and 300 ms", () => {
+  const model = fixturePageModel();
+  const samples = [
+    [99, "text-[#14532d]"],
+    [100, "text-[#713f12]"],
+    [299, "text-[#713f12]"],
+    [300, "text-[#7f1d1d]"],
+  ] as const;
+  for (const [ms, className] of samples) {
+    const next = {
+      ...model,
+      monitors: model.monitors.map((monitor: { averageResponseMs: number | null }, index: number) =>
+        index === 0 ? { ...monitor, averageResponseMs: ms } : monitor,
+      ),
+    };
+    const html = renderToStaticMarkup(React.createElement(StatusBoard, { initial: next }));
+    assert.ok(html.includes(`${ms} ms`), `missing ${ms} ms`);
+    assert.ok(html.includes(className), `${ms} ms did not use ${className}`);
+  }
+});
+
 test("mocked /api/status payload renders eight labeled rows", () => {
   const model = fixturePageModel();
   const html = renderToStaticMarkup(React.createElement(StatusBoard, { initial: model }));

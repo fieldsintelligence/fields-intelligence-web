@@ -58,7 +58,7 @@ function parseDays(ranges: unknown, now: Date): StatusDay[] {
   const parts =
     typeof text === "string" && text.length > 0 ? text.split("-").slice(-HISTORY_DAYS) : [];
   const count = parts.length;
-  return parts.map((part, index) => {
+  const days = parts.map((part, index) => {
     const trimmed = part.trim();
     const uptime = trimmed === "" ? null : Number(trimmed);
     return {
@@ -66,6 +66,11 @@ function parseDays(ranges: unknown, now: Date): StatusDay[] {
       uptime: uptime !== null && Number.isFinite(uptime) ? uptime : null,
     };
   });
+  const padded: StatusDay[] = [];
+  for (let daysAgo = HISTORY_DAYS - 1; daysAgo >= count; daysAgo -= 1) {
+    padded.push({ date: utcDate(now, daysAgo), uptime: null });
+  }
+  return padded.concat(days);
 }
 
 function baseState(status: unknown): MonitorState {
@@ -97,11 +102,8 @@ export function mapUptimeRobotToPage(payload: unknown, options: MapOptions): Sta
     };
   });
 
-  const historyDays = mapped.reduce((max, monitor) => Math.max(max, monitor.days.length), 0);
-  const historyLabel =
-    historyDays >= HISTORY_DAYS
-      ? "Daily uptime for the last 90 days. UptimeRobot Free keeps 3 months of history."
-      : `Daily uptime for the last ${historyDays} days.`;
+  const historyDays = HISTORY_DAYS;
+  const historyLabel = "Daily uptime for the last 90 days. UptimeRobot Free keeps 3 months of history.";
 
   return {
     source: options.source,

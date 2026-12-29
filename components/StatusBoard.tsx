@@ -97,7 +97,7 @@ export function StatusBoard({ initial }: { initial: StatusPageModel }) {
         ) : null}
         {model.stale ? (
           <p className="mt-4 rounded-lg border border-line bg-cream px-4 py-3 text-sm text-navy" role="status">
-            Showing the last good reading. The latest check did not complete.
+            The latest check did not complete. Some readings may be out of date.
           </p>
         ) : null}
         <p className="mt-4 text-sm text-navy">

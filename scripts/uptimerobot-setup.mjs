@@ -1,4 +1,6 @@
-import { pathToFileURL } from "node:url";
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import {
   parseCreateMonitorRequest,
   parseCreateMonitorResponse,
@@ -7,34 +9,28 @@ import {
   parseUpdateMonitorResponse,
 } from "./uptimerobot-schema.mjs";
 
-const API = "https://api.uptimerobot.com/v3";
+const API_ORIGIN = "https://api.uptimerobot.com";
+const API = `${API_ORIGIN}/v3`;
 const INTERVAL = 300;
 const TIMEOUT = 30;
+const FETCH_TIMEOUT_MS = 8000;
+const MAX_PAGES = 10;
+
+const specs = JSON.parse(
+  readFileSync(join(dirname(fileURLToPath(import.meta.url)), "..", "lib", "status", "monitor-specs.json"), "utf8"),
+);
 
 export function desiredMonitors() {
-  return [
-    monitor("Public site", "https://fieldsintelligence.com/", true),
-    monitor("Fields Chat", "https://chat.fieldsintelligence.com/", false),
-    monitor("fi-auth installer (sh)", "https://fieldsintelligence.com/install/fi-auth.sh", true),
-    monitor("fi-auth installer (ps1)", "https://fieldsintelligence.com/install/fi-auth.ps1", true),
-    monitor("Gateway", "https://ai.fieldsintelligence.com/status/gateway", true),
-    monitor("fields-core", "https://ai.fieldsintelligence.com/status/fields-core", true),
-    monitor("fields-sec", "https://ai.fieldsintelligence.com/status/fields-sec", true),
-    monitor("fields-aux", "https://ai.fieldsintelligence.com/status/fields-aux", true),
-  ];
-}
-
-function monitor(friendlyName, url, followRedirections) {
-  return {
-    friendlyName,
-    url,
+  return specs.map((spec) => ({
+    friendlyName: spec.name,
+    url: spec.url,
     type: "HTTP",
     interval: INTERVAL,
     timeout: TIMEOUT,
     httpMethodType: "GET",
-    followRedirections,
-    successHttpResponseCodes: ["2xx", "3xx"],
-  };
+    followRedirections: spec.followRedirections,
+    successHttpResponseCodes: spec.successHttpResponseCodes,
+  }));
 }
 
 function redact(text, key) {
@@ -52,6 +48,14 @@ function headers(key, command) {
   };
 }
 
+function request(fetchImpl, url, init) {
+  return fetchImpl(url, {
+    ...init,
+    redirect: "error",
+    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+  });
+}
+
 async function readJson(response) {
   const text = await response.text();
   if (!text) return null;
@@ -62,29 +66,51 @@ async function readJson(response) {
   }
 }
 
+function nextPageUrl(nextLink) {
+  if (!nextLink) return "";
+  const url = new URL(nextLink, API_ORIGIN);
+  if (url.origin !== API_ORIGIN) {
+    throw new Error("list monitors nextLink is outside the UptimeRobot origin");
+  }
+  return url.href;
+}
+
 async function listMonitors(fetchImpl, key) {
   const monitors = [];
   let url = `${API}/monitors?limit=200`;
+  let pages = 0;
   while (url) {
-    const response = await fetchImpl(url, { method: "GET", headers: headers(key, "list-monitors") });
+    pages += 1;
+    if (pages > MAX_PAGES) throw new Error("list monitors exceeded the page limit");
+    const response = await request(fetchImpl, url, { method: "GET", headers: headers(key, "list-monitors") });
     if (!response.ok) {
-      const error = new Error(`list monitors failed with HTTP ${response.status}`);
-      throw error;
+      throw new Error(`list monitors failed with HTTP ${response.status}`);
     }
     const payload = parseMonitorListResponse(await readJson(response));
     if (!payload) throw new Error("list monitors returned an unexpected shape");
     monitors.push(...payload.data);
-    url = payload.nextLink ?? "";
+    url = nextPageUrl(payload.nextLink);
   }
   return monitors;
 }
 
 function findExisting(existing, wanted) {
-  return (
-    existing.find((monitor) => monitor.friendlyName === wanted.friendlyName) ??
-    existing.find((monitor) => monitor.url === wanted.url) ??
-    null
-  );
+  const byUrl = existing.filter((monitor) => monitor.url === wanted.url);
+  const byName = existing.filter((monitor) => monitor.friendlyName === wanted.friendlyName);
+  if (byUrl.length > 1 || byName.length > 1) {
+    throw new Error(`conflict for ${wanted.friendlyName}: more than one existing monitor matched`);
+  }
+  const urlMatch = byUrl[0] ?? null;
+  const nameMatch = byName[0] ?? null;
+  if (nameMatch && (!urlMatch || nameMatch.id !== urlMatch.id)) {
+    throw new Error(`conflict for ${wanted.friendlyName}: name and URL match different monitors`);
+  }
+  return urlMatch;
+}
+
+function sameCodes(current, wanted) {
+  if (!Array.isArray(current)) return true;
+  return current.length === wanted.length && current.every((code, index) => code === wanted[index]);
 }
 
 function drifted(current, wanted) {
@@ -94,7 +120,9 @@ function drifted(current, wanted) {
     Number(current.interval) !== wanted.interval ||
     String(current.type ?? "").toUpperCase() !== wanted.type ||
     current.followRedirections !== wanted.followRedirections ||
-    String(current.httpMethodType ?? "GET").toUpperCase() !== wanted.httpMethodType
+    String(current.httpMethodType ?? "GET").toUpperCase() !== wanted.httpMethodType ||
+    (current.timeout !== undefined && Number(current.timeout) !== wanted.timeout) ||
+    !sameCodes(current.successHttpResponseCodes, wanted.successHttpResponseCodes)
   );
 }
 
@@ -120,7 +148,7 @@ export async function runSetup({ env, argv, fetch: fetchImpl, log, error }) {
           throw new Error(`create ${monitor.friendlyName} request shape is invalid`);
         }
         if (!dryRun) {
-          const response = await fetchImpl(`${API}/monitors`, {
+          const response = await request(fetchImpl, `${API}/monitors`, {
             method: "POST",
             headers: headers(key, "create-monitor"),
             body: JSON.stringify(monitor),
@@ -132,13 +160,14 @@ export async function runSetup({ env, argv, fetch: fetchImpl, log, error }) {
         }
         continue;
       }
+      if (current.status === "PAUSED") write(`paused ${monitor.friendlyName}`);
       if (drifted(current, monitor)) {
         write(`update ${monitor.friendlyName} ${monitor.url}`);
         if (!parseUpdateMonitorRequest(monitor)) {
           throw new Error(`update ${monitor.friendlyName} request shape is invalid`);
         }
         if (!dryRun) {
-          const response = await fetchImpl(`${API}/monitors/${current.id}`, {
+          const response = await request(fetchImpl, `${API}/monitors/${current.id}`, {
             method: "PATCH",
             headers: headers(key, "update-monitor"),
             body: JSON.stringify(monitor),

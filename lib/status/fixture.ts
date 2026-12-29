@@ -2,7 +2,7 @@ import {
   FIXTURE_NOW_ISO,
   inventedHealth,
   uptimeRobotFixture,
-} from "../../src/fixtures/uptimerobot-status.fixture";
+} from "./invented-fixture";
 import { mapUptimeRobotToPage, type StatusPageModel } from "./map";
 import { parseGetMonitorsResponse } from "./schema";
 

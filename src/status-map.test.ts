@@ -87,6 +87,17 @@ test("maps average response time and leaves a missing average null", () => {
   assert.equal(missing.monitors[0]?.averageResponseMs, null);
 });
 
+test("always shows 90 daily bars and greys days before the monitor existed", () => {
+  const page = mapped();
+  const ps1 = page.monitors.find((monitor) => monitor.name === "fi-auth installer (ps1)");
+  assert.equal(ps1?.days.length, 90);
+  assert.equal(ps1?.days[0]?.uptime, null);
+  assert.equal(ps1?.days[77]?.uptime, null);
+  assert.equal(ps1?.days[81]?.uptime, null);
+  assert.equal(ps1?.days[78]?.uptime, 100);
+  assert.equal(ps1?.days[89]?.uptime, 100);
+});
+
 test("maps daily bars, including a yellow day, a red day, and a missing day", () => {
   const page = mapped();
   const chat = page.monitors.find((monitor) => monitor.name === "Fields Chat");
@@ -96,9 +107,9 @@ test("maps daily bars, including a yellow day, a red day, and a missing day", ()
   assert.equal(chat?.days[88]?.uptime, 99.1);
   assert.equal(chat?.days[89]?.uptime, 100);
   assert.equal(installer?.days[89]?.uptime, 94.2);
-  assert.equal(ps1?.days.length, 12);
-  assert.equal(ps1?.days[3]?.uptime, null);
-  assert.equal(ps1?.days[0]?.uptime, 100);
+  assert.equal(ps1?.days.length, 90);
+  assert.equal(ps1?.days[81]?.uptime, null);
+  assert.equal(ps1?.days[78]?.uptime, 100);
   assert.match(page.historyLabel, /90/);
 });
 
