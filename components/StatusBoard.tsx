@@ -20,11 +20,11 @@ function stateDot(state: StatusMonitor["state"]): string {
   return "bg-[#4b5563]";
 }
 
-function latencyTone(ms: number | null): { label: string; className: string } {
-  if (ms === null) return { label: "No latency data", className: "text-navy" };
-  if (ms < 100) return { label: "Under 100 ms", className: "text-[#14532d]" };
-  if (ms < 300) return { label: "Under 300 ms", className: "text-[#713f12]" };
-  return { label: "300 ms or slower", className: "text-[#7f1d1d]" };
+function latencyTone(ms: number | null): { bucket: string; className: string } {
+  if (ms === null) return { bucket: "No latency data", className: "text-navy" };
+  if (ms < 100) return { bucket: "fast", className: "text-[#14532d]" };
+  if (ms < 300) return { bucket: "moderate", className: "text-[#c2410c]" };
+  return { bucket: "slow", className: "text-[#7f1d1d]" };
 }
 
 function barTone(day: StatusDay): { label: string; className: string } {
@@ -135,9 +135,11 @@ export function StatusBoard({ initial }: { initial: StatusPageModel }) {
                       <p className="text-sm text-navy">{STATE_LABEL[monitor.state]}</p>
                     </div>
                   </div>
-                  <p className={`text-sm ${latency.className}`}>
+                  <p className={`shrink-0 whitespace-nowrap text-lg font-bold tabular-nums ${latency.className}`}>
                     {latencyText}
-                    <span className="text-navy"> · {latency.label}</span>
+                    {monitor.averageResponseMs === null ? null : (
+                      <span className="sr-only"> {latency.bucket}</span>
+                    )}
                   </p>
                   <DayBars days={monitor.days} />
                 </div>

@@ -41,12 +41,63 @@ test("status page states the model latency line and refreshes from /api/status",
   assert.ok(board.includes("Last checked"), "board does not show Last checked");
 });
 
+function visibleText(html: string): string {
+  return html
+    .replace(/<span class="sr-only">[\s\S]*?<\/span>/g, " ")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&#x27;|&#39;/g, "'")
+    .replace(/\s+/g, " ");
+}
+
+function latencyParagraph(html: string, ms: number): { className: string; inner: string } {
+  const match = html.match(new RegExp(`<p class="([^"]*)">\\s*${ms} ms([\\s\\S]*?)</p>`));
+  assert.ok(match, `missing latency paragraph for ${ms} ms`);
+  return { className: match[1], inner: match[2] };
+}
+
+test("latency figure is bold number and ms, with no visible bucket text", () => {
+  const model = fixturePageModel();
+  const samples = [
+    [86, "text-[#14532d]", "fast"],
+    [279, "text-[#c2410c]", "moderate"],
+    [1027, "text-[#7f1d1d]", "slow"],
+  ] as const;
+  for (const [ms, className, bucket] of samples) {
+    const next = {
+      ...model,
+      monitors: model.monitors.map((monitor: { averageResponseMs: number | null }, index: number) =>
+        index === 0 ? { ...monitor, averageResponseMs: ms } : monitor,
+      ),
+    };
+    const html = renderToStaticMarkup(React.createElement(StatusBoard, { initial: next }));
+    const visible = visibleText(html);
+    const latency = latencyParagraph(html, ms);
+    assert.ok(visible.includes(`${ms} ms`), `visible text is missing ${ms} ms`);
+    assert.equal(visible.includes("Under 100 ms"), false, "visible bucket text Under 100 ms");
+    assert.equal(visible.includes("Under 300 ms"), false, "visible bucket text Under 300 ms");
+    assert.equal(visible.includes("300 ms or slower"), false, "visible bucket text 300 ms or slower");
+    assert.equal(visible.includes("·"), false, "visible latency still includes a bucket separator");
+    assert.ok(latency.className.includes("font-bold"), `${ms} ms is not bold`);
+    assert.ok(latency.className.includes("text-lg"), `${ms} ms is not one type-scale step above the service name`);
+    assert.ok(latency.className.includes(className), `${ms} ms did not use ${className}`);
+    assert.match(latency.inner, new RegExp(`class="sr-only"[^>]*>\\s*${bucket}`));
+  }
+  const moderate = {
+    ...model,
+    monitors: model.monitors.map((monitor: { averageResponseMs: number | null }, index: number) =>
+      index === 0 ? { ...monitor, averageResponseMs: 279 } : monitor,
+    ),
+  };
+  const moderateHtml = renderToStaticMarkup(React.createElement(StatusBoard, { initial: moderate }));
+  assert.equal(moderateHtml.includes("text-[#713f12]"), false, "100–299 ms still uses the yellow class");
+});
+
 test("latency colors change at 100 ms and 300 ms", () => {
   const model = fixturePageModel();
   const samples = [
     [99, "text-[#14532d]"],
-    [100, "text-[#713f12]"],
-    [299, "text-[#713f12]"],
+    [100, "text-[#c2410c]"],
+    [299, "text-[#c2410c]"],
     [300, "text-[#7f1d1d]"],
   ] as const;
   for (const [ms, className] of samples) {
