@@ -62,6 +62,21 @@ test("latency colors change at 100 ms and 300 ms", () => {
   }
 });
 
+test("an unknown model state has its own label and neutral style", () => {
+  const model = fixturePageModel();
+  const next = {
+    ...model,
+    stale: true,
+    monitors: model.monitors.map((monitor: { name: string; state: string }) =>
+      monitor.name === "fields-sec" ? { ...monitor, state: "unknown" } : monitor,
+    ),
+  };
+  const html = renderToStaticMarkup(React.createElement(StatusBoard, { initial: next }));
+  assert.ok(html.includes("Unknown"), "unknown state is missing its text label");
+  assert.ok(html.includes("border-[#57534e]"), "unknown state is missing its neutral style");
+  assert.equal(html.includes("Standby"), false);
+});
+
 test("mocked /api/status payload renders eight labeled rows", () => {
   const model = fixturePageModel();
   const html = renderToStaticMarkup(React.createElement(StatusBoard, { initial: model }));

@@ -10,7 +10,15 @@ const STATE_LABEL: Record<StatusMonitor["state"], string> = {
   up: "Up",
   down: "Down",
   standby: "Standby",
+  unknown: "Unknown",
 };
+
+function stateDot(state: StatusMonitor["state"]): string {
+  if (state === "up") return "bg-[#166534]";
+  if (state === "down") return "bg-[#991b1b]";
+  if (state === "unknown") return "border-2 border-[#57534e] bg-transparent";
+  return "bg-[#4b5563]";
+}
 
 function latencyTone(ms: number | null): { label: string; className: string } {
   if (ms === null) return { label: "No latency data", className: "text-navy" };
@@ -120,13 +128,7 @@ export function StatusBoard({ initial }: { initial: StatusPageModel }) {
                   <div className="flex min-w-48 items-center gap-3">
                     <span
                       aria-hidden="true"
-                      className={`inline-block h-3 w-3 rounded-full ${
-                        monitor.state === "up"
-                          ? "bg-[#166534]"
-                          : monitor.state === "down"
-                            ? "bg-[#991b1b]"
-                            : "bg-[#4b5563]"
-                      }`}
+                      className={`inline-block h-3 w-3 rounded-full ${stateDot(monitor.state)}`}
                     />
                     <div>
                       <p className="font-medium text-navy">{monitor.name}</p>

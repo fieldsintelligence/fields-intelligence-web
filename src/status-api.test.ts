@@ -365,11 +365,203 @@ test("a failed standby read is stale and does not show the model as Up", async (
     assert.equal(code, 200);
     assert.equal(json.stale, true);
     const monitors = json.monitors as { name: string; state: string }[];
+    assert.equal(monitors.find((monitor) => monitor.name === "fields-sec")?.state, "unknown");
     assert.notEqual(monitors.find((monitor) => monitor.name === "fields-sec")?.state, "up");
   } finally {
     globalThis.fetch = original;
     if (previous === undefined) delete process.env.UPTIMEROBOT_API_KEY;
     else process.env.UPTIMEROBOT_API_KEY = previous;
+    status.resetStatusCache();
+  }
+});
+
+test("the status page and the status API share one UptimeRobot call across bundles", async () => {
+  const previous = process.env.UPTIMEROBOT_API_KEY;
+  process.env.UPTIMEROBOT_API_KEY = INVENTED_UPTIMEROBOT_KEY;
+  const page = await importRepo("app/status/page.tsx?bundle=page");
+  const api = await importRepo("app/api/status/route.ts?bundle=api");
+  const pageLoad = await importRepo("lib/status/load.ts?bundle=page");
+  const apiLoad = await importRepo("lib/status/load.ts?bundle=api");
+  pageLoad.resetStatusCache();
+  apiLoad.resetStatusCache();
+  let uptimeRobotFetches = 0;
+  const original = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.includes("uptimerobot.com")) {
+      uptimeRobotFetches += 1;
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      return jsonResponse(uptimeRobotFixture);
+    }
+    return jsonResponse({ status: "up" });
+  }) as typeof fetch;
+  try {
+    await page.default();
+    const response = await api.GET();
+    assert.equal(response.status, 200);
+    assert.equal(uptimeRobotFetches, 1);
+  } finally {
+    globalThis.fetch = original;
+    if (previous === undefined) delete process.env.UPTIMEROBOT_API_KEY;
+    else process.env.UPTIMEROBOT_API_KEY = previous;
+    pageLoad.resetStatusCache();
+    apiLoad.resetStatusCache();
+  }
+});
+
+test("a gw1 failure shows Unknown, not Standby, and stays stale", async () => {
+  const previous = process.env.UPTIMEROBOT_API_KEY;
+  process.env.UPTIMEROBOT_API_KEY = INVENTED_UPTIMEROBOT_KEY;
+  status.resetStatusCache();
+  const original = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.includes("uptimerobot.com")) return jsonResponse(uptimeRobotFixture);
+    if (url.includes("/status/fields-")) return new Response("rate limited", { status: 429 });
+    return jsonResponse({ status: "up" });
+  }) as typeof fetch;
+  try {
+    const { status: code, json } = await getStatus();
+    assert.equal(code, 200);
+    assert.equal(json.stale, true);
+    const monitors = json.monitors as { name: string; state: string }[];
+    for (const name of ["fields-core", "fields-sec", "fields-aux"]) {
+      assert.equal(monitors.find((monitor) => monitor.name === name)?.state, "unknown");
+    }
+  } finally {
+    globalThis.fetch = original;
+    if (previous === undefined) delete process.env.UPTIMEROBOT_API_KEY;
+    else process.env.UPTIMEROBOT_API_KEY = previous;
+    status.resetStatusCache();
+  }
+});
+
+test("a gw1 failure does not keep an old Down when UptimeRobot now reports up", async () => {
+  const previous = process.env.UPTIMEROBOT_API_KEY;
+  process.env.UPTIMEROBOT_API_KEY = INVENTED_UPTIMEROBOT_KEY;
+  status.resetStatusCache();
+  const original = globalThis.fetch;
+  const originalNow = Date.now;
+  let now = Date.parse("2026-12-29T18:00:00.000Z");
+  Date.now = () => now;
+  let secStatus = 9;
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.includes("uptimerobot.com")) {
+      const payload = structuredClone(uptimeRobotFixture) as {
+        monitors: { friendly_name: string; status: number }[];
+      };
+      const sec = payload.monitors.find((monitor) => monitor.friendly_name === "fields-sec");
+      if (sec) sec.status = secStatus;
+      return jsonResponse(payload);
+    }
+    if (secStatus === 2 && url.includes("/status/fields-sec")) {
+      return new Response("rate limited", { status: 429 });
+    }
+    return jsonResponse({ status: "up" });
+  }) as typeof fetch;
+  try {
+    const first = await getStatus();
+    const firstMonitors = first.json.monitors as { name: string; state: string }[];
+    assert.equal(firstMonitors.find((monitor) => monitor.name === "fields-sec")?.state, "down");
+    secStatus = 2;
+    now += 301_000;
+    const second = await getStatus();
+    const secondMonitors = second.json.monitors as { name: string; state: string }[];
+    assert.equal(second.json.stale, true);
+    assert.equal(secondMonitors.find((monitor) => monitor.name === "fields-sec")?.state, "unknown");
+  } finally {
+    globalThis.fetch = original;
+    Date.now = originalNow;
+    if (previous === undefined) delete process.env.UPTIMEROBOT_API_KEY;
+    else process.env.UPTIMEROBOT_API_KEY = previous;
+    status.resetStatusCache();
+  }
+});
+
+test("a gw1 failure keeps the UptimeRobot reading cached for 300 seconds", async () => {
+  const previous = process.env.UPTIMEROBOT_API_KEY;
+  process.env.UPTIMEROBOT_API_KEY = INVENTED_UPTIMEROBOT_KEY;
+  status.resetStatusCache();
+  const original = globalThis.fetch;
+  const originalNow = Date.now;
+  let now = Date.parse("2026-12-29T18:00:00.000Z");
+  Date.now = () => now;
+  let uptimeRobotFetches = 0;
+  let healthFetches = 0;
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.includes("uptimerobot.com")) {
+      uptimeRobotFetches += 1;
+      return jsonResponse(uptimeRobotFixture);
+    }
+    healthFetches += 1;
+    if (url.includes("/status/fields-sec")) return new Response("rate limited", { status: 429 });
+    return jsonResponse({ status: "up" });
+  }) as typeof fetch;
+  try {
+    const first = await getStatus();
+    assert.equal(first.json.stale, true);
+    assert.equal(uptimeRobotFetches, 1);
+    const healthAfterFirst = healthFetches;
+    now += 16_000;
+    const second = await getStatus();
+    assert.equal(second.json.stale, true);
+    assert.equal(uptimeRobotFetches, 1);
+    assert.equal(healthFetches > healthAfterFirst, true);
+    now += 300_000;
+    await getStatus();
+    assert.equal(uptimeRobotFetches, 2);
+  } finally {
+    globalThis.fetch = original;
+    Date.now = originalNow;
+    if (previous === undefined) delete process.env.UPTIMEROBOT_API_KEY;
+    else process.env.UPTIMEROBOT_API_KEY = previous;
+    status.resetStatusCache();
+  }
+});
+
+test("an unrelated monitor does not reject the getMonitors response", () => {
+  const parsed = schema.parseGetMonitorsResponse({
+    stat: "ok",
+    monitors: [
+      {
+        friendly_name: "Public site",
+        url: "https://fieldsintelligence.com/",
+        status: 2,
+        average_response_time: "42.500",
+        custom_uptime_ranges: Array.from({ length: 90 }, () => "100.000").join("-"),
+      },
+      {
+        friendly_name: "Unrelated",
+        url: "",
+        status: null,
+        custom_uptime_ranges: null,
+      },
+    ],
+  });
+  assert.ok(parsed, "unrelated monitor rejected the response");
+  assert.equal(parsed.monitors.length, 1);
+  assert.equal(parsed.monitors[0]?.url, "https://fieldsintelligence.com/");
+});
+
+test("the public status payload has no monitor IDs", async () => {
+  const previous = process.env.UPTIMEROBOT_API_KEY;
+  const previousEnv = process.env.VERCEL_ENV;
+  delete process.env.UPTIMEROBOT_API_KEY;
+  process.env.VERCEL_ENV = "preview";
+  status.resetStatusCache();
+  try {
+    const { text, json } = await getStatus();
+    assert.equal(text.includes('"id"'), false);
+    assert.equal(/\b90000\d\b/.test(text), false);
+    const monitors = json.monitors as Record<string, unknown>[];
+    assert.equal(monitors.every((monitor) => !("id" in monitor)), true);
+  } finally {
+    if (previous === undefined) delete process.env.UPTIMEROBOT_API_KEY;
+    else process.env.UPTIMEROBOT_API_KEY = previous;
+    if (previousEnv === undefined) delete process.env.VERCEL_ENV;
+    else process.env.VERCEL_ENV = previousEnv;
     status.resetStatusCache();
   }
 });

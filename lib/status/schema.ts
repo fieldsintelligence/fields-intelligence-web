@@ -6,7 +6,7 @@
 // so both a number and a 3-decimal string are accepted.
 // Unused monitor fields, including a null sub_type, are ignored.
 
-import { HISTORY_DAYS } from "./monitors";
+import { HISTORY_DAYS, STATUS_MONITORS } from "./monitors";
 
 export const UPTIMEROBOT_MONITOR_STATUSES = [0, 1, 2, 8, 9] as const;
 
@@ -92,8 +92,10 @@ function parsePagination(value: unknown): GetMonitorsResponse["pagination"] {
 export function parseGetMonitorsResponse(value: unknown): GetMonitorsResponse | null {
   if (!isRecord(value) || value.stat !== "ok") return null;
   if (!Array.isArray(value.monitors)) return null;
+  const wanted = new Set(STATUS_MONITORS.map((monitor) => monitor.url));
   const monitors: GetMonitorsMonitor[] = [];
   for (const item of value.monitors) {
+    if (!isRecord(item) || typeof item.url !== "string" || !wanted.has(item.url)) continue;
     const monitor = parseMonitor(item);
     if (!monitor) return null;
     monitors.push(monitor);

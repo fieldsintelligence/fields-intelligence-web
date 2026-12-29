@@ -1,6 +1,6 @@
 import { HISTORY_DAYS, STATUS_MONITORS } from "./monitors";
 
-export type MonitorState = "up" | "down" | "standby";
+export type MonitorState = "up" | "down" | "standby" | "unknown";
 
 export type StatusDay = {
   date: string;
@@ -81,19 +81,17 @@ export function mapUptimeRobotToPage(payload: unknown, options: MapOptions): Sta
   const monitors = Array.isArray((payload as { monitors?: unknown })?.monitors)
     ? ((payload as { monitors: RawMonitor[] }).monitors ?? [])
     : [];
-  const byName = new Map<string, RawMonitor>();
   const byUrl = new Map<string, RawMonitor>();
   for (const monitor of monitors) {
-    if (typeof monitor.friendly_name === "string") byName.set(monitor.friendly_name, monitor);
     if (typeof monitor.url === "string") byUrl.set(monitor.url, monitor);
   }
 
   const mapped = STATUS_MONITORS.map((spec) => {
-    const raw = byName.get(spec.name) ?? byUrl.get(spec.url);
+    const raw = byUrl.get(spec.url);
     let state = raw ? baseState(raw.status) : "down";
     const health = options.health[spec.url]?.status;
     if (spec.standbyCapable && state === "up" && health === "standby") state = "standby";
-    const days = raw ? parseDays(raw.custom_uptime_ranges, options.now) : [];
+    const days = raw ? parseDays(raw.custom_uptime_ranges, options.now) : parseDays("", options.now);
     return {
       name: spec.name,
       state,
