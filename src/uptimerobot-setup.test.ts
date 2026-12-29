@@ -63,6 +63,141 @@ test("fails clearly when UPTIMEROBOT_MAIN_KEY is missing and does not print a ke
   assertNoKey(out.lines);
 });
 
+test("a list response with data and no nextLink is the end of the list", () => {
+  const listed = schema.parseMonitorListResponse({
+    data: [
+      {
+        id: 7001,
+        friendlyName: "fieldsintelligence.com",
+        url: "https://fieldsintelligence.com",
+        status: "UP",
+      },
+    ],
+  });
+  assert.ok(listed, "live list shape without nextLink was rejected");
+  assert.equal(listed.data.length, 1);
+  assert.equal(listed.nextLink ?? null, null);
+});
+
+test("dry-run updates the existing fieldsintelligence.com monitor and does not create Public site", async () => {
+  const created: unknown[] = [];
+  const updated: { id: number; body: Record<string, unknown> }[] = [];
+  const existing = [
+    {
+      id: 7001,
+      friendlyName: "fieldsintelligence.com",
+      url: "https://fieldsintelligence.com",
+      interval: 300,
+      type: "HTTP",
+      status: "UP",
+      followRedirections: true,
+      httpMethodType: "GET",
+      successHttpResponseCodes: ["2xx", "3xx"],
+    },
+  ];
+  const out = capture();
+  const result = await setup.runSetup({
+    env: { UPTIMEROBOT_MAIN_KEY: MAIN_KEY },
+    argv: ["--dry-run"],
+    fetch: async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if ((init?.method ?? "GET").toUpperCase() === "GET" && url.includes("/monitors")) {
+        return Response.json({ data: existing });
+      }
+      return mockFetch({ existing, created, updated })(input, init);
+    },
+    log: out.log,
+    error: out.error,
+  });
+  const lines = out.lines.join("\n");
+  assert.equal(result.ok, true);
+  assert.match(lines, /update Public site/);
+  assert.equal(/create Public site/.test(lines), false);
+  assert.equal(created.length, 0);
+  assert.equal(updated.length, 0);
+  assertNoKey(out.lines);
+});
+
+test("setup updates the live fieldsintelligence.com monitor to Public site and HTTP 200 only", async () => {
+  const created: unknown[] = [];
+  const updated: { id: number; body: Record<string, unknown> }[] = [];
+  const existing = [
+    {
+      id: 7001,
+      friendlyName: "fieldsintelligence.com",
+      url: "https://fieldsintelligence.com",
+      interval: 300,
+      type: "HTTP",
+      status: "UP",
+      followRedirections: true,
+      httpMethodType: "GET",
+      successHttpResponseCodes: ["2xx", "3xx"],
+    },
+  ];
+  const out = capture();
+  const result = await setup.runSetup({
+    env: { UPTIMEROBOT_MAIN_KEY: MAIN_KEY },
+    argv: [],
+    fetch: async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if ((init?.method ?? "GET").toUpperCase() === "GET" && url.includes("/monitors")) {
+        return Response.json({ data: existing });
+      }
+      return mockFetch({ existing, created, updated })(input, init);
+    },
+    log: out.log,
+    error: out.error,
+  });
+  assert.equal(result.ok, true);
+  assert.equal(
+    created.some((body) => {
+      const url = (body as { url?: string }).url ?? "";
+      return url === "https://fieldsintelligence.com" || url === "https://fieldsintelligence.com/";
+    }),
+    false,
+  );
+  assert.equal(updated.length, 1);
+  assert.equal(updated[0]?.id, 7001);
+  assert.equal(updated[0]?.body.friendlyName, "Public site");
+  assert.deepEqual(updated[0]?.body.successHttpResponseCodes, ["200"]);
+  assertNoKey(out.lines);
+});
+
+test("setup updates the existing fieldsintelligence.com monitor instead of creating Public site", async () => {
+  const created: unknown[] = [];
+  const updated: { id: number; body: Record<string, unknown> }[] = [];
+  const existing = [
+    {
+      id: 7001,
+      friendlyName: "fieldsintelligence.com",
+      url: "https://fieldsintelligence.com/",
+      interval: 300,
+      type: "HTTP",
+      status: "UP",
+      followRedirections: true,
+      httpMethodType: "GET",
+    },
+  ];
+  const out = capture();
+  const result = await setup.runSetup({
+    env: { UPTIMEROBOT_MAIN_KEY: MAIN_KEY },
+    argv: [],
+    fetch: mockFetch({ existing, created, updated }),
+    log: out.log,
+    error: out.error,
+  });
+  assert.equal(result.ok, true);
+  assert.equal(
+    created.some((body) => (body as { url?: string }).url === "https://fieldsintelligence.com/"),
+    false,
+  );
+  assert.equal(updated.length, 1);
+  assert.equal(updated[0]?.id, 7001);
+  assert.equal(updated[0]?.body.friendlyName, "Public site");
+  assert.equal(updated[0]?.body.url, "https://fieldsintelligence.com/");
+  assertNoKey(out.lines);
+});
+
 test("creates only the missing monitors", async () => {
   const created: unknown[] = [];
   const existing = matchingExisting().slice(0, 6);

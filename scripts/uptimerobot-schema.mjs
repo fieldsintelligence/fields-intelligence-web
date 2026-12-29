@@ -1,7 +1,7 @@
 // v3 list, create, and update shapes.
 // https://uptimerobot.com/api/v3/
 // https://cdn.uptimerobot.com/api/openapi.yaml
-// GET /v3/monitors returns MonitorPaginationDto. Required: data, nextLink.
+// GET /v3/monitors returns MonitorPaginationDto. Required: data. nextLink may be absent or null on the last page.
 // List items follow MonitorDto. Required identity fields used here: id, friendlyName, status, url.
 // url is nullable. status is untyped in the OpenAPI (`status: {}`).
 // The list filter documents PAUSED, STARTED, UP, LOOKS_DOWN, DOWN.
@@ -29,7 +29,8 @@ function parseMonitorIdentity(value) {
 
 export function parseMonitorListResponse(value) {
   if (!isRecord(value) || !Array.isArray(value.data)) return null;
-  if (value.nextLink !== null && typeof value.nextLink !== "string") return null;
+  const nextLink = value.nextLink ?? null;
+  if (nextLink !== null && typeof nextLink !== "string") return null;
   const data = [];
   for (const item of value.data) {
     const monitor = parseMonitorIdentity(item);
@@ -47,7 +48,7 @@ export function parseMonitorListResponse(value) {
     }
     data.push(monitor);
   }
-  return { data, nextLink: value.nextLink };
+  return { data, nextLink };
 }
 
 export function parseCreateMonitorRequest(value) {

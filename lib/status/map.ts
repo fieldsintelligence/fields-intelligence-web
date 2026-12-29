@@ -1,4 +1,5 @@
 import { HISTORY_DAYS, STATUS_MONITORS } from "./monitors";
+import { normalizeMonitorUrl } from "./monitor-url.mjs";
 
 export type MonitorState = "up" | "down" | "standby" | "unknown";
 
@@ -83,12 +84,12 @@ export function mapUptimeRobotToPage(payload: unknown, options: MapOptions): Sta
     : [];
   const byUrl = new Map<string, RawMonitor>();
   for (const monitor of monitors) {
-    if (typeof monitor.url === "string") byUrl.set(monitor.url, monitor);
+    if (typeof monitor.url === "string") byUrl.set(normalizeMonitorUrl(monitor.url), monitor);
   }
 
   const mapped = STATUS_MONITORS.map((spec) => {
-    const raw = byUrl.get(spec.url);
-    let state = raw ? baseState(raw.status) : "down";
+    const raw = byUrl.get(normalizeMonitorUrl(spec.url));
+    let state = raw ? baseState(raw.status) : "unknown";
     const health = options.health[spec.url]?.status;
     if (spec.standbyCapable && state === "up" && health === "standby") state = "standby";
     const days = raw ? parseDays(raw.custom_uptime_ranges, options.now) : parseDays("", options.now);

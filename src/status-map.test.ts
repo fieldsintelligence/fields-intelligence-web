@@ -71,8 +71,31 @@ test("a missing monitor shows 90 grey bars", () => {
     { now: new Date(FIXTURE_NOW_ISO), health: {}, stale: false, source: "uptimerobot" },
   ) as Page;
   const site = page.monitors.find((monitor) => monitor.name === "Public site");
+  assert.equal(site?.state, "unknown");
   assert.equal(site?.days.length, 90);
   assert.equal(site?.days.every((day) => day.uptime === null), true);
+});
+
+test("a monitor named fieldsintelligence.com matches Public site by URL", () => {
+  const page = mapUptimeRobotToPage(
+    {
+      stat: "ok",
+      monitors: [
+        {
+          friendly_name: "fieldsintelligence.com",
+          url: "https://fieldsintelligence.com",
+          status: 2,
+          average_response_time: "42.500",
+          custom_uptime_ranges: "100.000",
+        },
+      ],
+    },
+    { now: new Date(FIXTURE_NOW_ISO), health: {}, stale: false, source: "uptimerobot" },
+  ) as Page;
+  const site = page.monitors.find((monitor) => monitor.name === "Public site");
+  assert.equal(site?.state, "up");
+  assert.equal(site?.averageResponseMs, 42.5);
+  assert.equal(page.monitors.find((monitor) => monitor.name === "Fields Chat")?.state, "unknown");
 });
 
 test("maps the eight spec monitors in table order", () => {

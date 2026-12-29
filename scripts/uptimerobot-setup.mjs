@@ -8,6 +8,7 @@ import {
   parseUpdateMonitorRequest,
   parseUpdateMonitorResponse,
 } from "./uptimerobot-schema.mjs";
+import { normalizeMonitorUrl } from "../lib/status/monitor-url.mjs";
 
 const API_ORIGIN = "https://api.uptimerobot.com";
 const API = `${API_ORIGIN}/v3`;
@@ -95,7 +96,8 @@ async function listMonitors(fetchImpl, key) {
 }
 
 function findExisting(existing, wanted) {
-  const byUrl = existing.filter((monitor) => monitor.url === wanted.url);
+  const wantedUrl = normalizeMonitorUrl(wanted.url);
+  const byUrl = existing.filter((monitor) => normalizeMonitorUrl(monitor.url) === wantedUrl);
   const byName = existing.filter((monitor) => monitor.friendlyName === wanted.friendlyName);
   if (byUrl.length > 1 || byName.length > 1) {
     throw new Error(`conflict for ${wanted.friendlyName}: more than one existing monitor matched`);
@@ -116,7 +118,7 @@ function sameCodes(current, wanted) {
 function drifted(current, wanted) {
   return (
     current.friendlyName !== wanted.friendlyName ||
-    current.url !== wanted.url ||
+    normalizeMonitorUrl(current.url) !== normalizeMonitorUrl(wanted.url) ||
     Number(current.interval) !== wanted.interval ||
     String(current.type ?? "").toUpperCase() !== wanted.type ||
     current.followRedirections !== wanted.followRedirections ||
