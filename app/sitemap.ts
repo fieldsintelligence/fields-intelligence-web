@@ -31,6 +31,12 @@ export default function sitemap(): MetadataRoute.Sitemap {
       priority: 0.8,
     },
     {
+      url: `${site.url}/status`,
+      lastModified: new Date(),
+      changeFrequency: "hourly",
+      priority: 0.6,
+    },
+    {
       url: blogIndexUrl,
       lastModified: posts[0] ? new Date(`${posts[0].date}T00:00:00Z`) : new Date(),
       changeFrequency: "weekly",

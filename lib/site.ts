@@ -38,4 +38,5 @@ export const footerNav = [
   { href: `${site.url}/tools`, label: "Tools" },
   { href: site.blogUrl, label: "Blog" },
   { href: `${site.url}/contact`, label: "Contact" },
+  { href: `${site.url}/status`, label: "Status" },
 ] as const;

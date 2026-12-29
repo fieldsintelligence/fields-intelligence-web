@@ -38,6 +38,7 @@ const FOOTER_SOURCE: ReadonlyArray<readonly [string, string]> = [
   ["`${site.url}/tools`", "Tools"],
   ["site.blogUrl", "Blog"],
   ["`${site.url}/contact`", "Contact"],
+  ["`${site.url}/status`", "Status"],
 ];
 const FOOTER_BUILT: ReadonlyArray<readonly [string, string]> = [
   [`${APEX}/#sovereign`, "Trust boundary"],
@@ -46,6 +47,7 @@ const FOOTER_BUILT: ReadonlyArray<readonly [string, string]> = [
   [`${APEX}/tools`, "Tools"],
   ["https://blog.fieldsintelligence.com", "Blog"],
   [`${APEX}/contact`, "Contact"],
+  [`${APEX}/status`, "Status"],
 ];
 
 const BUILT = join(ROOT, ".next", "server", "app");

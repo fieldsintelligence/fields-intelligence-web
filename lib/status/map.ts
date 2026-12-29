@@ -1,0 +1,125 @@
+import { HISTORY_DAYS, STATUS_MONITORS } from "./monitors";
+
+export type MonitorState = "up" | "down" | "standby";
+
+export type StatusDay = {
+  date: string;
+  uptime: number | null;
+};
+
+export type StatusMonitor = {
+  name: string;
+  state: MonitorState;
+  averageResponseMs: number | null;
+  days: StatusDay[];
+};
+
+export type StatusPageModel = {
+  source: "uptimerobot" | "fixture";
+  stale: boolean;
+  checkedAt: string;
+  historyDays: number;
+  historyLabel: string;
+  monitors: StatusMonitor[];
+};
+
+export type MapOptions = {
+  now: Date;
+  health: Record<string, { status?: string } | undefined>;
+  stale: boolean;
+  source: "uptimerobot" | "fixture";
+};
+
+type RawMonitor = {
+  friendly_name?: unknown;
+  url?: unknown;
+  status?: unknown;
+  average_response_time?: unknown;
+  custom_uptime_ranges?: unknown;
+};
+
+function utcDate(now: Date, daysAgo: number): string {
+  const date = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+  date.setUTCDate(date.getUTCDate() - daysAgo);
+  return date.toISOString().slice(0, 10);
+}
+
+function parseAverage(value: unknown): number | null {
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  if (typeof value === "string" && value.trim() !== "") {
+    const parsed = Number(value);
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+  return null;
+}
+
+function parseDays(ranges: unknown, now: Date): StatusDay[] {
+  const text = typeof ranges === "number" && Number.isFinite(ranges) ? String(ranges) : ranges;
+  const parts =
+    typeof text === "string" && text.length > 0 ? text.split("-").slice(-HISTORY_DAYS) : [];
+  const count = parts.length;
+  return parts.map((part, index) => {
+    const trimmed = part.trim();
+    const uptime = trimmed === "" ? null : Number(trimmed);
+    return {
+      date: utcDate(now, count - 1 - index),
+      uptime: uptime !== null && Number.isFinite(uptime) ? uptime : null,
+    };
+  });
+}
+
+function baseState(status: unknown): MonitorState {
+  return status === 2 ? "up" : "down";
+}
+
+export function mapUptimeRobotToPage(payload: unknown, options: MapOptions): StatusPageModel {
+  const monitors = Array.isArray((payload as { monitors?: unknown })?.monitors)
+    ? ((payload as { monitors: RawMonitor[] }).monitors ?? [])
+    : [];
+  const byName = new Map<string, RawMonitor>();
+  const byUrl = new Map<string, RawMonitor>();
+  for (const monitor of monitors) {
+    if (typeof monitor.friendly_name === "string") byName.set(monitor.friendly_name, monitor);
+    if (typeof monitor.url === "string") byUrl.set(monitor.url, monitor);
+  }
+
+  const mapped = STATUS_MONITORS.map((spec) => {
+    const raw = byName.get(spec.name) ?? byUrl.get(spec.url);
+    let state = raw ? baseState(raw.status) : "down";
+    const health = options.health[spec.url]?.status;
+    if (spec.standbyCapable && state === "up" && health === "standby") state = "standby";
+    const days = raw ? parseDays(raw.custom_uptime_ranges, options.now) : [];
+    return {
+      name: spec.name,
+      state,
+      averageResponseMs: raw ? parseAverage(raw.average_response_time) : null,
+      days,
+    };
+  });
+
+  const historyDays = mapped.reduce((max, monitor) => Math.max(max, monitor.days.length), 0);
+  const historyLabel =
+    historyDays >= HISTORY_DAYS
+      ? "Daily uptime for the last 90 days. UptimeRobot Free keeps 3 months of history."
+      : `Daily uptime for the last ${historyDays} days.`;
+
+  return {
+    source: options.source,
+    stale: options.stale,
+    checkedAt: options.now.toISOString(),
+    historyDays,
+    historyLabel,
+    monitors: mapped,
+  };
+}
+
+export function dailyUptimeRanges(now: Date, days = HISTORY_DAYS): string {
+  const endOfToday = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1) / 1000 - 1;
+  const ranges: string[] = [];
+  for (let daysAgo = days - 1; daysAgo >= 0; daysAgo -= 1) {
+    const end = endOfToday - daysAgo * 86400;
+    const start = end - 86399;
+    ranges.push(`${start}_${end}`);
+  }
+  return ranges.join("-");
+}

@@ -1,0 +1,118 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { importRepo } from "./support/blog-render.mjs";
+
+const fixture = await importRepo("src/fixtures/uptimerobot-status.fixture.ts");
+const FIXTURE_NOW_ISO = fixture.FIXTURE_NOW_ISO as string;
+const inventedHealth = fixture.inventedHealth as Record<string, { status: string }>;
+const uptimeRobotFixture = fixture.uptimeRobotFixture;
+
+// #104 W4. Invented UptimeRobot fixture -> page model.
+// Covers up, down, standby, stale, and missing days.
+
+const { mapUptimeRobotToPage } = await importRepo("lib/status/map.ts");
+
+type Day = { date: string; uptime: number | null };
+type Monitor = {
+  name: string;
+  state: string;
+  averageResponseMs: number | null;
+  days: Day[];
+};
+type Page = {
+  source: string;
+  stale: boolean;
+  checkedAt: string;
+  historyDays: number;
+  historyLabel: string;
+  monitors: Monitor[];
+};
+
+function mapped(stale = false): Page {
+  return mapUptimeRobotToPage(uptimeRobotFixture, {
+    now: new Date(FIXTURE_NOW_ISO),
+    health: inventedHealth,
+    stale,
+    source: "uptimerobot",
+  }) as Page;
+}
+
+test("maps the eight spec monitors in table order", () => {
+  const page = mapped();
+  assert.deepEqual(
+    page.monitors.map((monitor) => monitor.name),
+    [
+      "Public site",
+      "Fields Chat",
+      "fi-auth installer (sh)",
+      "fi-auth installer (ps1)",
+      "Gateway",
+      "fields-core",
+      "fields-sec",
+      "fields-aux",
+    ],
+  );
+});
+
+test("maps UptimeRobot up and down, and standby from the health body", () => {
+  const page = mapped();
+  const byName = Object.fromEntries(page.monitors.map((monitor) => [monitor.name, monitor]));
+  assert.equal(byName["Public site"]?.state, "up");
+  assert.equal(byName["fi-auth installer (sh)"]?.state, "down");
+  assert.equal(byName["fields-core"]?.state, "up");
+  assert.equal(byName["fields-sec"]?.state, "standby");
+  assert.equal(byName["fields-aux"]?.state, "up");
+});
+
+test("maps average response time and leaves a missing average null", () => {
+  const page = mapped();
+  const byName = Object.fromEntries(page.monitors.map((monitor) => [monitor.name, monitor]));
+  assert.equal(byName["Public site"]?.averageResponseMs, 42.5);
+  assert.equal(byName["fi-auth installer (sh)"]?.averageResponseMs, 410);
+  const missing = mapUptimeRobotToPage(
+    {
+      stat: "ok",
+      monitors: [
+        {
+          id: 1,
+          friendly_name: "Public site",
+          url: "https://fieldsintelligence.com/",
+          status: 2,
+          custom_uptime_ranges: "100.000",
+        },
+      ],
+    },
+    { now: new Date(FIXTURE_NOW_ISO), health: {}, stale: false, source: "uptimerobot" },
+  ) as Page;
+  assert.equal(missing.monitors[0]?.averageResponseMs, null);
+});
+
+test("maps daily bars, including a yellow day, a red day, and a missing day", () => {
+  const page = mapped();
+  const chat = page.monitors.find((monitor) => monitor.name === "Fields Chat");
+  const installer = page.monitors.find((monitor) => monitor.name === "fi-auth installer (sh)");
+  const ps1 = page.monitors.find((monitor) => monitor.name === "fi-auth installer (ps1)");
+  assert.equal(chat?.days.length, 90);
+  assert.equal(chat?.days[88]?.uptime, 99.1);
+  assert.equal(chat?.days[89]?.uptime, 100);
+  assert.equal(installer?.days[89]?.uptime, 94.2);
+  assert.equal(ps1?.days.length, 12);
+  assert.equal(ps1?.days[3]?.uptime, null);
+  assert.equal(ps1?.days[0]?.uptime, 100);
+  assert.match(page.historyLabel, /90/);
+});
+
+test("marks a stale mapping without dropping the last monitors", () => {
+  const page = mapped(true);
+  assert.equal(page.stale, true);
+  assert.equal(page.monitors.length, 8);
+  assert.equal(page.checkedAt, FIXTURE_NOW_ISO);
+});
+
+test("does not copy upstream error text or monitor URLs into the page model", () => {
+  const page = mapped();
+  const dumped = JSON.stringify(page);
+  assert.equal(dumped.includes("fieldsintelligence.com"), false);
+  assert.equal(dumped.includes("api_key"), false);
+  assert.equal("url" in (page.monitors[0] ?? {}), false);
+});

@@ -1,0 +1,265 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { importRepo } from "./support/blog-render.mjs";
+
+// #104 setup script. Mocked UptimeRobot client. Never prints the main key.
+
+const setup = await importRepo("scripts/uptimerobot-setup.mjs");
+const schema = await importRepo("scripts/uptimerobot-schema.mjs");
+
+const MAIN_KEY = "u900099-inventedmainkey000099";
+
+type Monitor = {
+  id: number;
+  friendlyName: string;
+  url: string;
+  interval: number;
+  type: string;
+  status?: string;
+  followRedirections?: boolean;
+  httpMethodType?: string;
+};
+
+function desired(): Monitor[] {
+  return setup.desiredMonitors() as Monitor[];
+}
+
+function matchingExisting(): Monitor[] {
+  return desired().map((monitor, index) => ({ ...monitor, id: 8000 + index, status: "UP" }));
+}
+
+function capture() {
+  const lines: string[] = [];
+  return {
+    lines,
+    log: (line: string) => {
+      lines.push(String(line));
+    },
+    error: (line: string) => {
+      lines.push(String(line));
+    },
+  };
+}
+
+function assertNoKey(lines: string[], extra = "") {
+  const dumped = `${lines.join("\n")}\n${extra}`;
+  assert.equal(dumped.includes(MAIN_KEY), false, "main key leaked into output");
+  assert.equal(dumped.includes("UPTIMEROBOT_MAIN_KEY="), false);
+}
+
+test("fails clearly when UPTIMEROBOT_MAIN_KEY is missing and does not print a key", async () => {
+  const out = capture();
+  const result = await setup.runSetup({
+    env: {},
+    argv: [],
+    fetch: async () => {
+      throw new Error("must not call the API without a key");
+    },
+    log: out.log,
+    error: out.error,
+  });
+  assert.equal(result.ok, false);
+  assert.match(out.lines.join("\n"), /UPTIMEROBOT_MAIN_KEY/);
+  assertNoKey(out.lines);
+});
+
+test("creates only the missing monitors", async () => {
+  const created: unknown[] = [];
+  const existing = matchingExisting().slice(0, 6);
+  const out = capture();
+  const result = await setup.runSetup({
+    env: { UPTIMEROBOT_MAIN_KEY: MAIN_KEY },
+    argv: [],
+    fetch: mockFetch({ existing, created, updated: [] }),
+    log: out.log,
+    error: out.error,
+  });
+  assert.equal(result.ok, true);
+  assert.equal(created.length, 2);
+  assertNoKey(out.lines);
+});
+
+test("no-ops when all eight monitors already match", async () => {
+  const created: unknown[] = [];
+  const updated: { id: number; body: Record<string, unknown> }[] = [];
+  const out = capture();
+  const result = await setup.runSetup({
+    env: { UPTIMEROBOT_MAIN_KEY: MAIN_KEY },
+    argv: [],
+    fetch: mockFetch({ existing: matchingExisting(), created, updated }),
+    log: out.log,
+    error: out.error,
+  });
+  assert.equal(result.ok, true);
+  assert.equal(created.length, 0);
+  assert.equal(updated.length, 0);
+  assertNoKey(out.lines);
+});
+
+test("updates a monitor that drifted and never deletes", async () => {
+  const existing = matchingExisting();
+  existing[0] = { ...existing[0]!, interval: 60, url: "https://fieldsintelligence.com/" };
+  const created: unknown[] = [];
+  const updated: { id: number; body: Record<string, unknown> }[] = [];
+  const deleted: string[] = [];
+  const out = capture();
+  const result = await setup.runSetup({
+    env: { UPTIMEROBOT_MAIN_KEY: MAIN_KEY },
+    argv: [],
+    fetch: mockFetch({ existing, created, updated, deleted }),
+    log: out.log,
+    error: out.error,
+  });
+  assert.equal(result.ok, true);
+  assert.equal(created.length, 0);
+  assert.equal(updated.length, 1);
+  assert.equal(updated[0]?.body.interval, 300);
+  assert.deepEqual(deleted, []);
+  assertNoKey(out.lines);
+});
+
+test("dry-run prints planned actions and does not write", async () => {
+  const created: unknown[] = [];
+  const updated: { id: number; body: Record<string, unknown> }[] = [];
+  const out = capture();
+  const result = await setup.runSetup({
+    env: { UPTIMEROBOT_MAIN_KEY: MAIN_KEY },
+    argv: ["--dry-run"],
+    fetch: mockFetch({ existing: [], created, updated }),
+    log: out.log,
+    error: out.error,
+  });
+  assert.equal(result.ok, true);
+  assert.equal(created.length, 0);
+  assert.equal(updated.length, 0);
+  assert.match(out.lines.join("\n"), /create/i);
+  assert.match(out.lines.join("\n"), /Public site/);
+  assertNoKey(out.lines);
+});
+
+test("API errors never include the main key", async () => {
+  const out = capture();
+  const result = await setup.runSetup({
+    env: { UPTIMEROBOT_MAIN_KEY: MAIN_KEY },
+    argv: [],
+    fetch: async () =>
+      new Response(`unauthorized ${MAIN_KEY}`, {
+        status: 401,
+      }),
+    log: out.log,
+    error: out.error,
+  });
+  assert.equal(result.ok, false);
+  assertNoKey(out.lines, JSON.stringify(result));
+});
+
+test("create and list shapes from the setup script match the v3 schemas", () => {
+  for (const monitor of setup.desiredMonitors() as Record<string, unknown>[]) {
+    assert.ok(schema.parseCreateMonitorRequest(monitor), `create request rejected for ${String(monitor.friendlyName)}`);
+    assert.ok(schema.parseUpdateMonitorRequest(monitor), `update request rejected for ${String(monitor.friendlyName)}`);
+  }
+  const listed = schema.parseMonitorListResponse({
+    data: matchingExisting(),
+    nextLink: null,
+  });
+  assert.ok(listed, "list response fixture failed the schema");
+  assert.equal(listed.data.length, 8);
+  const created = schema.parseCreateMonitorResponse({
+    id: 9001,
+    friendlyName: "Public site",
+    url: "https://fieldsintelligence.com/",
+    status: "STARTED",
+  });
+  assert.ok(created, "create response fixture failed the schema");
+  assert.equal(schema.parseMonitorListResponse({ data: "nope", nextLink: null }), null);
+  assert.equal(schema.parseCreateMonitorResponse({ id: 1 }), null);
+  assert.equal(schema.parseCreateMonitorRequest({ friendlyName: "Public site" }), null);
+});
+
+test("a malformed list response fails setup without printing the key", async () => {
+  const out = capture();
+  const result = await setup.runSetup({
+    env: { UPTIMEROBOT_MAIN_KEY: MAIN_KEY },
+    argv: [],
+    fetch: async () =>
+      Response.json({
+        data: "not-a-list",
+        nextLink: null,
+        error: `upstream ${MAIN_KEY}`,
+      }),
+    log: out.log,
+    error: out.error,
+  });
+  assert.equal(result.ok, false);
+  assert.match(out.lines.join("\n"), /unexpected shape/);
+  assert.equal(out.lines.join("\n").includes("not-a-list"), false);
+  assertNoKey(out.lines, JSON.stringify(result));
+});
+
+test("desired monitors use the spec names, URLs, and 5-minute interval", () => {
+  const monitors = desired();
+  assert.equal(monitors.length, 8);
+  assert.deepEqual(
+    monitors.map((monitor) => [monitor.friendlyName, monitor.url, monitor.interval]),
+    [
+      ["Public site", "https://fieldsintelligence.com/", 300],
+      ["Fields Chat", "https://chat.fieldsintelligence.com/", 300],
+      ["fi-auth installer (sh)", "https://fieldsintelligence.com/install/fi-auth.sh", 300],
+      ["fi-auth installer (ps1)", "https://fieldsintelligence.com/install/fi-auth.ps1", 300],
+      ["Gateway", "https://ai.fieldsintelligence.com/status/gateway", 300],
+      ["fields-core", "https://ai.fieldsintelligence.com/status/fields-core", 300],
+      ["fields-sec", "https://ai.fieldsintelligence.com/status/fields-sec", 300],
+      ["fields-aux", "https://ai.fieldsintelligence.com/status/fields-aux", 300],
+    ],
+  );
+  const chat = monitors.find((monitor) => monitor.friendlyName === "Fields Chat");
+  const sh = monitors.find((monitor) => monitor.friendlyName === "fi-auth installer (sh)");
+  assert.equal(chat?.followRedirections, false);
+  assert.equal(sh?.followRedirections, true);
+});
+
+function mockFetch(state: {
+  existing: Monitor[];
+  created: unknown[];
+  updated: { id: number; body: Record<string, unknown> }[];
+  deleted?: string[];
+}): typeof fetch {
+  return (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const method = (init?.method ?? "GET").toUpperCase();
+    const auth = new Headers(init?.headers).get("authorization") ?? "";
+    assert.equal(auth.includes(MAIN_KEY), true);
+    if (method === "DELETE") {
+      state.deleted?.push(url);
+      return new Response("{}", { status: 200 });
+    }
+    if (method === "GET" && url.includes("/monitors")) {
+      return Response.json({ data: state.existing, nextLink: null });
+    }
+    if (method === "POST" && url.endsWith("/monitors")) {
+      const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+      state.created.push(body);
+      return Response.json(
+        {
+          id: 9100 + state.created.length,
+          friendlyName: body.friendlyName,
+          url: body.url,
+          status: "STARTED",
+        },
+        { status: 201 },
+      );
+    }
+    if (method === "PATCH") {
+      const id = Number(url.split("/").pop());
+      const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+      state.updated.push({ id, body });
+      return Response.json({
+        id,
+        friendlyName: body.friendlyName,
+        url: body.url,
+        status: "UP",
+      });
+    }
+    return new Response("unexpected", { status: 500 });
+  }) as typeof fetch;
+}
