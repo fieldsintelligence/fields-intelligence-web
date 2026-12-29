@@ -1,0 +1,154 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import type { StatusDay, StatusMonitor, StatusPageModel } from "@/lib/status/map";
+
+const MODEL_LINE =
+  "For models, the number is the gw1 health route's probe time, not inference speed.";
+
+const STATE_LABEL: Record<StatusMonitor["state"], string> = {
+  up: "Up",
+  down: "Down",
+  standby: "Standby",
+  unknown: "Unknown",
+};
+
+function stateDot(state: StatusMonitor["state"]): string {
+  if (state === "up") return "bg-[#166534]";
+  if (state === "down") return "bg-[#991b1b]";
+  if (state === "unknown") return "border-2 border-[#57534e] bg-transparent";
+  return "bg-[#4b5563]";
+}
+
+function latencyTone(ms: number | null): { label: string; className: string } {
+  if (ms === null) return { label: "No latency data", className: "text-navy" };
+  if (ms < 100) return { label: "Under 100 ms", className: "text-[#14532d]" };
+  if (ms < 300) return { label: "Under 300 ms", className: "text-[#713f12]" };
+  return { label: "300 ms or slower", className: "text-[#7f1d1d]" };
+}
+
+function barTone(day: StatusDay): { label: string; className: string } {
+  if (day.uptime === null) return { label: "No data", className: "bg-[#4b5563]" };
+  if (day.uptime >= 100) return { label: "100% uptime", className: "bg-[#166534]" };
+  if (day.uptime >= 95) return { label: "Below 100% uptime", className: "bg-[#854d0e]" };
+  return { label: "Below 95% uptime", className: "bg-[#991b1b]" };
+}
+
+function formatChecked(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return iso;
+  return date.toISOString().replace("T", " ").replace(/\.\d+Z$/, " UTC");
+}
+
+function DayBars({ days }: { days: StatusDay[] }) {
+  return (
+    <ol className="flex min-w-0 flex-1 items-end gap-px overflow-x-auto" aria-label="Daily uptime">
+      {days.map((day) => {
+        const tone = barTone(day);
+        const percent = day.uptime === null ? "no data" : `${day.uptime}%`;
+        const tip = `${day.date}: ${percent}`;
+        return (
+          <li key={day.date} className="min-w-0 max-w-2 flex-1">
+            <span
+              title={tip}
+              aria-hidden="true"
+              className={`block h-8 w-full rounded-[1px] ${tone.className}`}
+            />
+            <span className="sr-only">{`${tip}. ${tone.label}`}</span>
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
+export function StatusBoard({ initial }: { initial: StatusPageModel }) {
+  const [model, setModel] = useState(initial);
+
+  useEffect(() => {
+    let cancelled = false;
+    async function refresh() {
+      try {
+        const response = await fetch("/api/status", { cache: "no-store" });
+        if (!response.ok) return;
+        const next = (await response.json()) as StatusPageModel;
+        if (!cancelled && Array.isArray(next.monitors)) setModel(next);
+      } catch {
+        // Keep the last rendered status if a refresh fails.
+      }
+    }
+    const timer = window.setInterval(refresh, 60_000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, []);
+
+  return (
+    <div className="border-b border-line bg-chalk">
+      <div className="mx-auto max-w-6xl px-5 py-16 sm:px-8 sm:py-20">
+        <p className="text-sm font-medium text-navy">Status</p>
+        <h1 className="mt-2 font-serif text-4xl font-normal tracking-tight text-navy">
+          Service status
+        </h1>
+        <div aria-hidden="true" className="mt-5 h-px w-16 bg-brass" />
+        <p className="mt-5 max-w-3xl text-base leading-relaxed text-navy">
+          UptimeRobot checks each service every 5 minutes. This page reads those
+          results from Fields Intelligence and refreshes every 60 seconds.
+        </p>
+        <p className="mt-3 max-w-3xl text-base leading-relaxed text-navy">{MODEL_LINE}</p>
+        <p className="mt-3 text-sm text-navy">{model.historyLabel}</p>
+        {model.source === "fixture" ? (
+          <p className="mt-4 rounded-lg border border-line bg-cream px-4 py-3 text-sm text-navy" role="status">
+            Preview data. This is invented fixture status, not a live UptimeRobot reading.
+          </p>
+        ) : null}
+        {model.stale ? (
+          <p className="mt-4 rounded-lg border border-line bg-cream px-4 py-3 text-sm text-navy" role="status">
+            The latest check did not complete. Some readings may be out of date.
+          </p>
+        ) : null}
+        <p className="mt-4 text-sm text-navy">
+          Last checked <time dateTime={model.checkedAt}>{formatChecked(model.checkedAt)}</time>
+        </p>
+        <ul className="mt-8 space-y-4">
+          {model.monitors.map((monitor) => {
+            const latency = latencyTone(monitor.averageResponseMs);
+            const latencyText =
+              monitor.averageResponseMs === null
+                ? "No latency data"
+                : `${Math.round(monitor.averageResponseMs)} ms`;
+            return (
+              <li
+                key={monitor.name}
+                data-monitor-row=""
+                className="rounded-xl border border-line bg-cream p-4 sm:p-5"
+              >
+                <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:gap-6">
+                  <div className="flex min-w-48 items-center gap-3">
+                    <span
+                      aria-hidden="true"
+                      className={`inline-block h-3 w-3 rounded-full ${stateDot(monitor.state)}`}
+                    />
+                    <div>
+                      <p className="font-medium text-navy">{monitor.name}</p>
+                      <p className="text-sm text-navy">{STATE_LABEL[monitor.state]}</p>
+                    </div>
+                  </div>
+                  <p className={`text-sm ${latency.className}`}>
+                    {latencyText}
+                    <span className="text-navy"> · {latency.label}</span>
+                  </p>
+                  <DayBars days={monitor.days} />
+                </div>
+                <p className="mt-2 text-xs text-navy">
+                  {monitor.days.length} daily {monitor.days.length === 1 ? "bar" : "bars"}
+                </p>
+              </li>
+            );
+          })}
+        </ul>
+      </div>
+    </div>
+  );
+}

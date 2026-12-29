@@ -26,6 +26,7 @@ const FOOTER_UNCHANGED: ReadonlyArray<readonly [string, string]> = [
   ["https://fieldsintelligence.com/tools", "Tools"],
   ["https://blog.fieldsintelligence.com", "Blog"],
   ["https://fieldsintelligence.com/contact", "Contact"],
+  ["https://fieldsintelligence.com/status", "Status"],
 ];
 
 const TRUST_STRINGS = [

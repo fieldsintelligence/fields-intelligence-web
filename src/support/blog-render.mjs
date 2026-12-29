@@ -15,9 +15,12 @@ export const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 
 /** Import a repo module (path relative to the repo root), or fail with a clear message. */
 export async function importRepo(relPath) {
-  const file = join(ROOT, relPath);
+  const queryAt = relPath.indexOf("?");
+  const relFile = queryAt === -1 ? relPath : relPath.slice(0, queryAt);
+  const query = queryAt === -1 ? "" : relPath.slice(queryAt);
+  const file = join(ROOT, relFile);
   if (!existsSync(file)) throw new Error(`${relPath} is missing`);
-  return import(pathToFileURL(file).href);
+  return import(pathToFileURL(file).href + query);
 }
 
 export async function renderPost(slug) {

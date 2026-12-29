@@ -34,6 +34,12 @@ function tryResolve(base) {
 
 const NEXT_SERVER = pathToFileURL(join(ROOT, "node_modules/next/server.js")).href;
 
+function bundleQuery(parentURL) {
+  if (!parentURL?.startsWith("file:")) return "";
+  const queryAt = parentURL.indexOf("?");
+  return queryAt === -1 ? "" : parentURL.slice(queryAt);
+}
+
 export async function resolve(specifier, context, nextResolve) {
   if (specifier === "next/server") {
     return { url: NEXT_SERVER, shortCircuit: true };
@@ -53,14 +59,18 @@ export async function resolve(specifier, context, nextResolve) {
   }
   if (base) {
     const url = tryResolve(base);
-    if (url) return { url, shortCircuit: true };
+    if (url) {
+      const query = /\.tsx?$/.test(url) ? bundleQuery(context.parentURL) : "";
+      return { url: url + query, shortCircuit: true };
+    }
   }
   return nextResolve(specifier, context);
 }
 
 export async function load(url, context, nextLoad) {
-  if (url.startsWith("file:") && /\.tsx?$/.test(url)) {
-    const file = fileURLToPath(url);
+  const fileUrl = url.split("?")[0];
+  if (fileUrl.startsWith("file:") && /\.tsx?$/.test(fileUrl)) {
+    const file = fileURLToPath(fileUrl);
     if (inRepoSource(file)) {
       const output = ts.transpileModule(readFileSync(file, "utf8"), {
         fileName: file,

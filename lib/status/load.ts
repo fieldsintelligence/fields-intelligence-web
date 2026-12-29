@@ -1,0 +1,172 @@
+import { fixturePageModel } from "./fixture";
+import { mapUptimeRobotToPage, type StatusPageModel } from "./map";
+import {
+  STATUS_CACHE_MS,
+  STATUS_FAILURE_CACHE_MS,
+  STATUS_FETCH_TIMEOUT_MS,
+  STATUS_MONITORS,
+} from "./monitors";
+import type { StatusSource } from "./source";
+import { uptimeRobotV2Source } from "./uptimerobot-v2";
+
+type CacheEntry = {
+  expiresAt: number;
+  payload: StatusPageModel;
+};
+
+type SharedStatus = {
+  cache: CacheEntry | null;
+  urCache: { expiresAt: number; payload: unknown } | null;
+  lastGood: StatusPageModel | null;
+  inFlight: Promise<StatusPageModel> | null;
+  failureUntil: number;
+};
+
+const STORE_KEY = Symbol.for("fields.status.cache");
+
+function store(): SharedStatus {
+  const globalStore = globalThis as typeof globalThis & { [STORE_KEY]?: SharedStatus };
+  if (!globalStore[STORE_KEY]) {
+    globalStore[STORE_KEY] = {
+      cache: null,
+      urCache: null,
+      lastGood: null,
+      inFlight: null,
+      failureUntil: 0,
+    };
+  }
+  return globalStore[STORE_KEY];
+}
+
+const source: StatusSource = uptimeRobotV2Source;
+
+export function resetStatusCache(): void {
+  const shared = store();
+  shared.cache = null;
+  shared.urCache = null;
+  shared.lastGood = null;
+  shared.inFlight = null;
+  shared.failureUntil = 0;
+}
+
+function readOnlyKey(): string {
+  return process.env.UPTIMEROBOT_API_KEY?.trim() ?? "";
+}
+
+function fixtureAllowed(): boolean {
+  return process.env.VERCEL_ENV !== "production";
+}
+
+async function fetchHealth(): Promise<{
+  health: Record<string, { status?: string }>;
+  failedUrls: Set<string>;
+}> {
+  const health: Record<string, { status?: string }> = {};
+  const failedUrls = new Set<string>();
+  await Promise.all(
+    STATUS_MONITORS.filter((monitor) => monitor.standbyCapable).map(async (monitor) => {
+      try {
+        const response = await fetch(monitor.url, {
+          method: "GET",
+          redirect: "error",
+          cache: "no-store",
+          signal: AbortSignal.timeout(STATUS_FETCH_TIMEOUT_MS),
+        });
+        if (!response.ok) {
+          failedUrls.add(monitor.url);
+          return;
+        }
+        const body = (await response.json()) as { status?: unknown };
+        if (typeof body.status === "string") health[monitor.url] = { status: body.status };
+        else failedUrls.add(monitor.url);
+      } catch {
+        failedUrls.add(monitor.url);
+      }
+    }),
+  );
+  return { health, failedUrls };
+}
+
+function withUnknownHealth(page: StatusPageModel, failedUrls: Set<string>): StatusPageModel {
+  if (failedUrls.size === 0) return page;
+  return {
+    ...page,
+    stale: true,
+    monitors: page.monitors.map((monitor) => {
+      const spec = STATUS_MONITORS.find((item) => item.name === monitor.name);
+      if (!spec || !failedUrls.has(spec.url) || monitor.state !== "up") return monitor;
+      return { ...monitor, state: "unknown" };
+    }),
+  };
+}
+
+async function pageFromUptimeRobot(payload: unknown, now: Date): Promise<StatusPageModel> {
+  const { health, failedUrls } = await fetchHealth();
+  const mapped = mapUptimeRobotToPage(payload, {
+    now,
+    health,
+    stale: failedUrls.size > 0,
+    source: "uptimerobot",
+  });
+  return withUnknownHealth(mapped, failedUrls);
+}
+
+async function loadFresh(): Promise<StatusPageModel> {
+  const shared = store();
+  const apiKey = readOnlyKey();
+  const now = new Date(Date.now());
+  if (!apiKey) {
+    if (!fixtureAllowed()) {
+      if (shared.lastGood) {
+        const stale = { ...shared.lastGood, stale: true };
+        shared.cache = { expiresAt: Date.now() + STATUS_FAILURE_CACHE_MS, payload: stale };
+        return stale;
+      }
+      throw new Error("status unavailable");
+    }
+    return fixturePageModel(now);
+  }
+
+  if (shared.urCache && shared.urCache.expiresAt > Date.now()) {
+    const page = await pageFromUptimeRobot(shared.urCache.payload, now);
+    if (!page.stale) {
+      shared.cache = { expiresAt: shared.urCache.expiresAt, payload: page };
+      shared.lastGood = page;
+    }
+    return page;
+  }
+
+  if (shared.failureUntil > Date.now() && !shared.lastGood) throw new Error("status unavailable");
+
+  try {
+    const payload = await source.readMonitors(apiKey, now);
+    shared.urCache = { expiresAt: Date.now() + STATUS_CACHE_MS, payload };
+    shared.failureUntil = 0;
+    const page = await pageFromUptimeRobot(payload, now);
+    if (!page.stale) {
+      shared.cache = { expiresAt: shared.urCache.expiresAt, payload: page };
+      shared.lastGood = page;
+    } else if (!shared.lastGood) {
+      shared.lastGood = page;
+    }
+    return page;
+  } catch {
+    if (shared.lastGood) {
+      const stale = { ...shared.lastGood, stale: true };
+      shared.cache = { expiresAt: Date.now() + STATUS_CACHE_MS, payload: stale };
+      return stale;
+    }
+    shared.failureUntil = Date.now() + STATUS_FAILURE_CACHE_MS;
+    throw new Error("status unavailable");
+  }
+}
+
+export async function loadStatus(): Promise<StatusPageModel> {
+  const shared = store();
+  if (shared.cache && shared.cache.expiresAt > Date.now()) return shared.cache.payload;
+  if (shared.inFlight) return shared.inFlight;
+  shared.inFlight = loadFresh().finally(() => {
+    store().inFlight = null;
+  });
+  return shared.inFlight;
+}
