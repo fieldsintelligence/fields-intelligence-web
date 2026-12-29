@@ -42,11 +42,11 @@ function DayBars({ days }: { days: StatusDay[] }) {
         return (
           <li key={day.date} className="min-w-0 max-w-2 flex-1">
             <span
-              tabIndex={0}
               title={tip}
-              aria-label={`${tip}. ${tone.label}`}
+              aria-hidden="true"
               className={`block h-8 w-full rounded-[1px] ${tone.className}`}
             />
+            <span className="sr-only">{`${tip}. ${tone.label}`}</span>
           </li>
         );
       })}

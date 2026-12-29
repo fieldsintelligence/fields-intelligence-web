@@ -68,6 +68,8 @@ test("mocked /api/status payload renders eight labeled rows", () => {
   assert.ok(text.includes("fixture") || text.includes("Preview data"), "fixture source is not labeled");
   const rows = html.match(/data-monitor-row/g) ?? [];
   assert.equal(rows.length, 8);
+  assert.equal(html.includes("tabindex"), false, "daily bars should not add a tab stop per day");
+  assert.match(html, /title="\d{4}-\d{2}-\d{2}: /);
 });
 
 const BUILT_HOME = join(ROOT, ".next", "server", "app", "index.html");
