@@ -430,7 +430,7 @@ test("the status page and the status API share one UptimeRobot call across bundl
   }
 });
 
-test("a gw1 failure shows Unknown, not Standby, and stays stale", async () => {
+test("an api failure shows Unknown, not Standby, and stays stale", async () => {
   const previous = process.env.UPTIMEROBOT_API_KEY;
   process.env.UPTIMEROBOT_API_KEY = INVENTED_UPTIMEROBOT_KEY;
   status.resetStatusCache();
@@ -457,7 +457,7 @@ test("a gw1 failure shows Unknown, not Standby, and stays stale", async () => {
   }
 });
 
-test("a gw1 failure does not keep an old Down when UptimeRobot now reports up", async () => {
+test("an api failure does not keep an old Down when UptimeRobot now reports up", async () => {
   const previous = process.env.UPTIMEROBOT_API_KEY;
   process.env.UPTIMEROBOT_API_KEY = INVENTED_UPTIMEROBOT_KEY;
   status.resetStatusCache();
@@ -500,7 +500,7 @@ test("a gw1 failure does not keep an old Down when UptimeRobot now reports up", 
   }
 });
 
-test("a gw1 failure keeps the UptimeRobot reading cached for 60 seconds", async () => {
+test("an api failure keeps the UptimeRobot reading cached for 60 seconds", async () => {
   const previous = process.env.UPTIMEROBOT_API_KEY;
   process.env.UPTIMEROBOT_API_KEY = INVENTED_UPTIMEROBOT_KEY;
   status.resetStatusCache();
