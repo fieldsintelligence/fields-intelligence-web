@@ -18,7 +18,7 @@ const { renderToStaticMarkup } = require("react-dom/server");
 const { fixturePageModel } = await importRepo("lib/status/fixture.ts");
 const { StatusBoard } = await importRepo("components/StatusBoard.tsx");
 
-const MODEL_LINE = "For models latency is not inference speed.";
+const MODEL_LINE = "For models, latency is not inference speed.";
 
 test("footer Status link is the absolute /status URL", () => {
   const site = read("lib/site.ts");
@@ -35,6 +35,11 @@ test("status page states the model latency line and refreshes from /api/status",
   const page = read("app/status/page.tsx");
   assert.ok(page.includes("Status") || board.includes("Status"));
   assert.ok(board.includes(MODEL_LINE), "missing the model latency explanation");
+  assert.match(
+    board,
+    /behind the \\"last checked\\" time\./,
+    "history line 2 quotes are not escaped in the StatusBoard source",
+  );
   assert.ok(board.includes("/api/status"), "board does not fetch /api/status");
   assert.ok(board.includes("60000") || board.includes("60_000"), "board does not refresh every 60 s");
   assert.ok(board.includes("Last checked"), "board does not show Last checked");
@@ -57,9 +62,9 @@ function latencyParagraph(html: string, ms: number): { className: string; inner:
 test("latency figure is bold number and ms, with no visible bucket text", () => {
   const model = fixturePageModel();
   const samples = [
-    [86, "text-[#14532d]", "fast"],
-    [279, "text-[#c2410c]", "moderate"],
-    [1027, "text-[#7f1d1d]", "slow"],
+    [86, "text-[#22c55e]", "fast"],
+    [410, "text-[#f97316]", "moderate"],
+    [1027, "text-[#ef4444]", "slow"],
   ] as const;
   for (const [ms, className, bucket] of samples) {
     const next = {
@@ -84,22 +89,26 @@ test("latency figure is bold number and ms, with no visible bucket text", () => 
   const moderate = {
     ...model,
     monitors: model.monitors.map((monitor: { averageResponseMs: number | null }, index: number) =>
-      index === 0 ? { ...monitor, averageResponseMs: 279 } : monitor,
+      index === 0 ? { ...monitor, averageResponseMs: 410 } : monitor,
     ),
   };
   const moderateHtml = renderToStaticMarkup(React.createElement(StatusBoard, { initial: moderate }));
-  assert.equal(moderateHtml.includes("text-[#713f12]"), false, "100–299 ms still uses the yellow class");
+  assert.equal(moderateHtml.includes("text-[#713f12]"), false, "300–500 ms still uses the yellow class");
+  assert.equal(moderateHtml.includes("text-[#14532d]"), false, "300–500 ms still uses the old green class");
+  assert.equal(moderateHtml.includes("text-[#c2410c]"), false, "300–500 ms still uses the old orange class");
+  assert.equal(moderateHtml.includes("text-[#7f1d1d]"), false, "300–500 ms still uses the old red class");
 });
 
-test("latency colors change at 100 ms and 300 ms", () => {
+test("latency colors change at 300 ms and 500 ms", () => {
   const model = fixturePageModel();
   const samples = [
-    [99, "text-[#14532d]"],
-    [100, "text-[#c2410c]"],
-    [299, "text-[#c2410c]"],
-    [300, "text-[#7f1d1d]"],
+    [0, "text-[#22c55e]", "fast"],
+    [299, "text-[#22c55e]", "fast"],
+    [300, "text-[#f97316]", "moderate"],
+    [500, "text-[#f97316]", "moderate"],
+    [501, "text-[#ef4444]", "slow"],
   ] as const;
-  for (const [ms, className] of samples) {
+  for (const [ms, className, bucket] of samples) {
     const next = {
       ...model,
       monitors: model.monitors.map((monitor: { averageResponseMs: number | null }, index: number) =>
@@ -107,8 +116,10 @@ test("latency colors change at 100 ms and 300 ms", () => {
       ),
     };
     const html = renderToStaticMarkup(React.createElement(StatusBoard, { initial: next }));
+    const latency = latencyParagraph(html, ms);
     assert.ok(html.includes(`${ms} ms`), `missing ${ms} ms`);
-    assert.ok(html.includes(className), `${ms} ms did not use ${className}`);
+    assert.ok(latency.className.includes(className), `${ms} ms did not use ${className}`);
+    assert.match(latency.inner, new RegExp(`class="sr-only"[^>]*>\\s*${bucket}`));
   }
 });
 
@@ -128,25 +139,218 @@ test("an unknown model state has its own label and neutral style", () => {
 });
 
 const HISTORY_LINE_1 = "Daily uptime for the last 90 days.";
-const HISTORY_LINE_2 = "Service updates are captured every 5 minutes, then updated here every 60 seconds.";
-const HISTORY_LINE_3 = "For models latency is not inference speed.";
+const HISTORY_LINE_2 =
+  'Status is captured every 5 minutes and refreshed here every minute. Status should be no more than 6 minutes behind the "last checked" time.';
+const HISTORY_LINE_3 = "For models, latency is not inference speed.";
 
 test("status page shows the three history lines, with the third in italics", () => {
   const model = fixturePageModel();
   const html = renderToStaticMarkup(React.createElement(StatusBoard, { initial: model }));
-  assert.ok(html.includes(HISTORY_LINE_1), "missing history line 1");
-  assert.ok(html.includes(HISTORY_LINE_2), "missing history line 2");
-  assert.ok(html.includes(HISTORY_LINE_3), "missing history line 3");
-  const italic = html.match(/<(em|i)\b[^>]*>\s*For models latency is not inference speed\.\s*<\/\1>/);
-  const italicClass = /<(?:p|span|div)\b[^>]*class="[^"]*\bitalic\b[^"]*"[^>]*>\s*For models latency is not inference speed\./.test(
+  const decoded = html.replace(/&quot;/g, '"');
+  assert.ok(decoded.includes(HISTORY_LINE_1), "missing history line 1");
+  assert.ok(decoded.includes(HISTORY_LINE_2), "missing history line 2");
+  assert.ok(decoded.includes('"last checked"'), "history line 2 is missing the straight quotes around last checked");
+  assert.equal(
+    decoded.includes("Service updates are captured every 5 minutes. Updates are polled every 60 seconds, for a maximum delay of 6 minutes."),
+    false,
+    "old history line 2 is still present",
+  );
+  assert.ok(decoded.includes(HISTORY_LINE_3), "missing history line 3");
+  const italic = html.match(/<(em|i)\b[^>]*>\s*For models, latency is not inference speed\.\s*<\/\1>/);
+  const italicClass = /<(?:p|span|div)\b[^>]*class="[^"]*\bitalic\b[^"]*"[^>]*>\s*For models, latency is not inference speed\./.test(
     html,
   );
   assert.ok(italic || italicClass, "history line 3 is not rendered in italics");
+  assert.equal(html.includes("For models latency is not inference speed."), false, "history line 3 is missing the comma after models");
   assert.equal(html.includes("For models, the number is the gw1 health route"), false, "old model latency note is still present");
-  const line1At = html.indexOf(HISTORY_LINE_1);
-  const line2At = html.indexOf(HISTORY_LINE_2);
-  const line3At = html.indexOf(HISTORY_LINE_3);
+  const line1At = decoded.indexOf(HISTORY_LINE_1);
+  const line2At = decoded.indexOf(HISTORY_LINE_2);
+  const line3At = decoded.indexOf(HISTORY_LINE_3);
   assert.ok(line1At < line2At && line2At < line3At, "history lines are not in order");
+});
+
+function utcCheckedText(iso: string): string {
+  return new Date(iso).toISOString().replace("T", " ").replace(/\.\d+Z$/, " UTC");
+}
+
+function lastCheckedText(root: ParentNode): string {
+  const time = root.querySelector("time");
+  assert.ok(time, "missing Last checked time element");
+  return time.textContent ?? "";
+}
+
+function installClientGlobals(window: Window & typeof globalThis): void {
+  const define = (key: string, value: unknown) => {
+    Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
+  };
+  define("window", window);
+  define("document", window.document);
+  define("navigator", window.navigator);
+  define("HTMLElement", window.HTMLElement);
+  define("Node", window.Node);
+  define("MutationObserver", window.MutationObserver);
+  define("getComputedStyle", window.getComputedStyle.bind(window));
+}
+
+function stubBrowserTimeZone(timeZone: string | undefined): () => void {
+  const Original = Intl.DateTimeFormat;
+  const originalResolvedOptions = Original.prototype.resolvedOptions;
+  function MockDateTimeFormat(
+    locales?: Intl.LocalesArgument,
+    options?: Intl.DateTimeFormatOptions,
+  ): Intl.DateTimeFormat {
+    return new Original(locales, options);
+  }
+  MockDateTimeFormat.prototype = Original.prototype;
+  MockDateTimeFormat.supportedLocalesOf = Original.supportedLocalesOf.bind(Original);
+  Object.defineProperty(MockDateTimeFormat.prototype, "resolvedOptions", {
+    configurable: true,
+    value: function resolvedOptions(this: Intl.DateTimeFormat) {
+      const resolved = originalResolvedOptions.call(this);
+      return { ...resolved, timeZone };
+    },
+  });
+  Object.defineProperty(Intl, "DateTimeFormat", {
+    configurable: true,
+    writable: true,
+    value: MockDateTimeFormat,
+  });
+  return () => {
+    Object.defineProperty(Original.prototype, "resolvedOptions", {
+      configurable: true,
+      writable: true,
+      value: originalResolvedOptions,
+    });
+    Object.defineProperty(Intl, "DateTimeFormat", {
+      configurable: true,
+      writable: true,
+      value: Original,
+    });
+  };
+}
+
+async function mountStatusBoard(model: ReturnType<typeof fixturePageModel>): Promise<{
+  document: Document;
+  refresh: () => Promise<void>;
+  unmount: () => Promise<void>;
+}> {
+  const { JSDOM } = await import("jsdom");
+  const dom = new JSDOM("<!doctype html><html><body><div id='root'></div></body></html>", {
+    url: "https://fieldsintelligence.com/status",
+    pretendToBeVisual: true,
+  });
+  installClientGlobals(dom.window as unknown as Window & typeof globalThis);
+  Object.defineProperty(globalThis, "IS_REACT_ACT_ENVIRONMENT", {
+    configurable: true,
+    writable: true,
+    value: true,
+  });
+
+  let refresh: (() => Promise<void>) | undefined;
+  const originalSetInterval = dom.window.setInterval.bind(dom.window);
+  dom.window.setInterval = ((handler: TimerHandler, timeout?: number, ...args: unknown[]) => {
+    if (timeout === 60_000 || timeout === 60000) {
+      refresh = async () => {
+        if (typeof handler === "function") await handler(...args);
+      };
+      return 1;
+    }
+    return originalSetInterval(handler, timeout, ...args);
+  }) as typeof dom.window.setInterval;
+  Object.defineProperty(globalThis, "setInterval", {
+    configurable: true,
+    writable: true,
+    value: dom.window.setInterval,
+  });
+
+  const { createRoot } = require("react-dom/client");
+  const { act } = React;
+  const rootEl = dom.window.document.getElementById("root");
+  assert.ok(rootEl, "missing test root");
+  const root = createRoot(rootEl);
+  await act(async () => {
+    root.render(React.createElement(StatusBoard, { initial: model }));
+  });
+  return {
+    document: dom.window.document,
+    refresh: async () => {
+      assert.ok(refresh, "status board did not schedule the 60 s refresh");
+      await act(async () => {
+        await refresh?.();
+      });
+    },
+    unmount: async () => {
+      await act(async () => {
+        root.unmount();
+      });
+    },
+  };
+}
+
+test("Last checked uses the browser time zone after mount, including America/Chicago CST", async () => {
+  const model = fixturePageModel();
+  const utc = utcCheckedText(model.checkedAt);
+  const serverHtml = renderToStaticMarkup(React.createElement(StatusBoard, { initial: model }));
+  assert.ok(serverHtml.includes(utc), "server-rendered Last checked is not the UTC fallback");
+
+  const restoreZone = stubBrowserTimeZone("America/Chicago");
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async () =>
+    new Response(JSON.stringify(model), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    })) as typeof fetch;
+  const mounted = await mountStatusBoard(model);
+  try {
+    const local = lastCheckedText(mounted.document);
+    assert.match(local, /\bCST\b/, `America/Chicago Last checked did not show CST: ${local}`);
+    assert.equal(local.includes("UTC"), false, `America/Chicago Last checked still shows UTC: ${local}`);
+    assert.match(local, /12:00:00/, `America/Chicago Last checked is not 12:00:00: ${local}`);
+
+    const refreshed = { ...model, checkedAt: "2026-12-29T19:00:00.000Z" };
+    globalThis.fetch = (async () =>
+      new Response(JSON.stringify(refreshed), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      })) as typeof fetch;
+    await mounted.refresh();
+    const afterRefresh = lastCheckedText(mounted.document);
+    assert.match(afterRefresh, /\bCST\b/, `60 s refresh left the browser zone: ${afterRefresh}`);
+    assert.match(afterRefresh, /13:00:00/, `60 s refresh did not keep America/Chicago time: ${afterRefresh}`);
+    assert.equal(afterRefresh.includes("UTC"), false, `60 s refresh fell back to UTC: ${afterRefresh}`);
+  } finally {
+    await mounted.unmount();
+    restoreZone();
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("Last checked falls back to UTC when the browser zone is invalid or missing", async () => {
+  const board = read("components/StatusBoard.tsx");
+  assert.match(board, /Intl\.DateTimeFormat\(\)\.resolvedOptions\(\)\.timeZone/);
+  assert.match(board, /timeZoneName:\s*["']short["']/);
+
+  const model = fixturePageModel();
+  const utc = utcCheckedText(model.checkedAt);
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async () =>
+    new Response(JSON.stringify(model), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    })) as typeof fetch;
+
+  for (const zone of ["Not/AZone", "", undefined] as const) {
+    const restoreZone = stubBrowserTimeZone(zone);
+    const mounted = await mountStatusBoard(model);
+    try {
+      const text = lastCheckedText(mounted.document);
+      assert.equal(text, utc, `invalid or missing zone ${String(zone)} did not keep UTC: ${text}`);
+    } finally {
+      await mounted.unmount();
+      restoreZone();
+    }
+  }
+  globalThis.fetch = originalFetch;
 });
 
 test("rendered /status HTML does not contain UptimeRobot", () => {

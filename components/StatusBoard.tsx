@@ -1,11 +1,12 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import type { StatusDay, StatusMonitor, StatusPageModel } from "@/lib/status/map";
 
 const HISTORY_LINE_1 = "Daily uptime for the last 90 days.";
-const HISTORY_LINE_2 = "Service updates are captured every 5 minutes, then updated here every 60 seconds.";
-const HISTORY_LINE_3 = "For models latency is not inference speed.";
+const HISTORY_LINE_2 =
+  "Status is captured every 5 minutes and refreshed here every minute. Status should be no more than 6 minutes behind the \"last checked\" time.";
+const HISTORY_LINE_3 = "For models, latency is not inference speed.";
 
 const STATE_LABEL: Record<StatusMonitor["state"], string> = {
   up: "Up",
@@ -23,9 +24,9 @@ function stateDot(state: StatusMonitor["state"]): string {
 
 function latencyTone(ms: number | null): { bucket: string; className: string } {
   if (ms === null) return { bucket: "No latency data", className: "text-navy" };
-  if (ms < 100) return { bucket: "fast", className: "text-[#14532d]" };
-  if (ms < 300) return { bucket: "moderate", className: "text-[#c2410c]" };
-  return { bucket: "slow", className: "text-[#7f1d1d]" };
+  if (ms < 300) return { bucket: "fast", className: "text-[#22c55e]" };
+  if (ms <= 500) return { bucket: "moderate", className: "text-[#f97316]" };
+  return { bucket: "slow", className: "text-[#ef4444]" };
 }
 
 function barTone(day: StatusDay): { label: string; className: string } {
@@ -35,10 +36,63 @@ function barTone(day: StatusDay): { label: string; className: string } {
   return { label: "Below 95% uptime", className: "bg-[#991b1b]" };
 }
 
-function formatChecked(iso: string): string {
+function formatCheckedUtc(iso: string): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return iso;
   return date.toISOString().replace("T", " ").replace(/\.\d+Z$/, " UTC");
+}
+
+function formatCheckedInZone(iso: string, timeZone: string): string {
+  const fallback = formatCheckedUtc(iso);
+  const date = new Date(iso);
+  if (!timeZone || Number.isNaN(date.getTime())) return fallback;
+  try {
+    const parts = new Intl.DateTimeFormat("en-CA", {
+      timeZone,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+      hourCycle: "h23",
+      timeZoneName: "short",
+    }).formatToParts(date);
+    const value = (type: Intl.DateTimeFormatPartTypes) => parts.find((part) => part.type === type)?.value ?? "";
+    const zone = value("timeZoneName");
+    const year = value("year");
+    const month = value("month");
+    const day = value("day");
+    const hour = value("hour");
+    const minute = value("minute");
+    const second = value("second");
+    if (!zone || !year || !month || !day || hour === "" || !minute || !second) return fallback;
+    return `${year}-${month}-${day} ${hour}:${minute}:${second} ${zone}`;
+  } catch {
+    return fallback;
+  }
+}
+
+function subscribeToBrowserZone(): () => void {
+  return () => {};
+}
+
+function browserTimeZone(): string {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone ?? "";
+  } catch {
+    return "";
+  }
+}
+
+function serverTimeZone(): string {
+  return "";
+}
+
+function LastChecked({ iso }: { iso: string }) {
+  const timeZone = useSyncExternalStore(subscribeToBrowserZone, browserTimeZone, serverTimeZone);
+  const label = timeZone ? formatCheckedInZone(iso, timeZone) : formatCheckedUtc(iso);
+  return <time dateTime={iso}>{label}</time>;
 }
 
 function DayBars({ days }: { days: StatusDay[] }) {
@@ -109,7 +163,7 @@ export function StatusBoard({ initial }: { initial: StatusPageModel }) {
           </p>
         ) : null}
         <p className="mt-4 text-sm text-navy">
-          Last checked <time dateTime={model.checkedAt}>{formatChecked(model.checkedAt)}</time>
+          Last checked <LastChecked iso={model.checkedAt} />
         </p>
         <ul className="mt-8 space-y-4">
           {model.monitors.map((monitor) => {
