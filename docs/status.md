@@ -25,6 +25,7 @@ Production publish is a later tagged release. This document does not change the 
 - v2 `create_datetime` is packed in the account timezone. The adapter requests `timezone=1` and converts `true UTC = raw - timezone_minutes * 60`. A UTC day whose end is before that creation time is no data, even when `custom_uptime_ranges` reports `100.000`. The creation day itself counts as data. Empty range gaps stay no data. If `timezone` is missing, a day is no data only when it ends before the earliest plausible creation (`raw - 14 hours`).
 - The setup script checks v3 list, create, and update request and response shapes from the OpenAPI document before it acts on them. A missing `nextLink` ends the list.
 - The page matches each spec monitor by the same URL normalization. A spec monitor that is absent from the upstream response shows `unknown` with 90 grey bars.
+- Current standby is a row state only. History bars still follow UptimeRobot daily uptime, so a standby day that was available stays green.
 - Free-plan data retention is 3 months, including response times, which covers the 90 daily bars.
 
 Docs:

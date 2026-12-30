@@ -128,6 +128,14 @@ test("maps UptimeRobot up and down, and standby from the health body", () => {
   assert.equal(byName["fields-aux"]?.state, "up");
 });
 
+test("standby days stay up in the 90-day history because standby counts as available", () => {
+  const page = mapped();
+  const sec = page.monitors.find((monitor) => monitor.name === "fields-sec");
+  assert.equal(sec?.state, "standby");
+  assert.equal(sec?.days.length, 90);
+  assert.equal(sec?.days.every((day) => day.uptime === 100), true);
+});
+
 test("maps the newest response time and leaves a missing sample null", () => {
   const page = mapped();
   const byName = Object.fromEntries(page.monitors.map((monitor) => [monitor.name, monitor]));

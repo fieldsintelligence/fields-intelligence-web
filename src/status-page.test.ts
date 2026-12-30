@@ -166,6 +166,20 @@ test("status dots are 14 to 16 px and standby uses a light grey with a darker ri
   assert.match(html, /h-4 w-4|h-\[1[4-6]px\]/);
 });
 
+test("standby history bars render as up green", () => {
+  const model = fixturePageModel();
+  const html = renderToStaticMarkup(React.createElement(StatusBoard, { initial: model }));
+  const rows = html.split("data-monitor-row");
+  const standbyRow = rows.find((row) => row.includes("fields-sec") && row.includes("Standby"));
+  assert.ok(standbyRow, "standby row is missing");
+  const bars = standbyRow.match(/<span[^>]*title="[^"]*100%"[^>]*>/g) ?? [];
+  assert.equal(bars.length, 90, "standby row is missing 90 history bars");
+  for (const tag of bars) {
+    assert.match(tag, /bg-\[#166534\]/, `standby history bar is not up green: ${tag}`);
+    assert.equal(tag.includes("bg-[#d1d5db]"), false, `standby history bar used the standby grey: ${tag}`);
+  }
+});
+
 const HISTORY_LINE_1 = "Daily uptime for the last 90 days.";
 const HISTORY_LINE_2 =
   'Status is captured every 5 minutes and refreshed here every minute. Status should be no more than 6 minutes behind the "last checked" time.';
