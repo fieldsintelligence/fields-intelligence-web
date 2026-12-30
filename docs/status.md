@@ -14,14 +14,14 @@ The `/status` page and `/api/status` route use invented fixture data only in pre
 
 2. Set the **read-only** API key as `UPTIMEROBOT_API_KEY` in the Vercel project environment. Do not use a `NEXT_PUBLIC_` prefix, and do not paste the key into chat or the repository.
 
-3. Redeploy the preview so the route can call UptimeRobot. Confirm `/api/status` returns `source: "uptimerobot"` and `/status` no longer shows the fixture banner.
+3. Redeploy the preview so the route can call UptimeRobot. Confirm `/api/status` returns `source: "live"` and `/status` no longer shows the fixture banner.
 
 Production publish is a later tagged release. This document does not change the deploy path in `docs/deploy.md`.
 
 ## What the route reads
 
 - Current API: `GET https://api.uptimerobot.com/v3/monitors` lists monitors. Per-monitor uptime is `GET /v3/monitors/{id}/stats/uptime` for one range of up to 90 days, and average latency is `GET /v3/monitors/{id}/stats/response-time`. Those v3 stats calls are one range or one monitor at a time. The Free plan allows 10 API requests per minute.
-- Daily bars and the rolling average therefore come from one legacy call that still returns both in a single response: `POST https://api.uptimerobot.com/v2/getMonitors` with `response_times=1`, `response_times_limit=1`, and `custom_uptime_ranges` set to 90 UTC day ranges. The read-only key is sent in the POST body. That v2 call sits behind a status-source adapter. The route checks the fields the page uses before mapping them. A payload that fails that check is treated like any other upstream failure.
+- Daily bars and the newest latency sample therefore come from one legacy call that still returns both in a single response: `POST https://api.uptimerobot.com/v2/getMonitors` with `response_times=1`, `response_times_limit=3`, and `custom_uptime_ranges` set to 90 UTC day ranges. The page shows the `response_times` entry with the largest `datetime`. A missing or empty `response_times` list shows no latency figure. The read-only key is sent in the POST body. That v2 call sits behind a status-source adapter. The shared UptimeRobot cache TTL is 60 seconds. The route checks the fields the page uses before mapping them. A payload that fails that check is treated like any other upstream failure.
 - The setup script checks v3 list, create, and update request and response shapes from the OpenAPI document before it acts on them. A missing `nextLink` ends the list.
 - The page matches each spec monitor by the same URL normalization. A spec monitor that is absent from the upstream response shows `unknown` with 90 grey bars.
 - Free-plan data retention is 3 months, including response times, which covers the 90 daily bars.

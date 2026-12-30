@@ -18,8 +18,7 @@ const { renderToStaticMarkup } = require("react-dom/server");
 const { fixturePageModel } = await importRepo("lib/status/fixture.ts");
 const { StatusBoard } = await importRepo("components/StatusBoard.tsx");
 
-const MODEL_LINE =
-  "For models, the number is the gw1 health route's probe time, not inference speed.";
+const MODEL_LINE = "For models latency is not inference speed.";
 
 test("footer Status link is the absolute /status URL", () => {
   const site = read("lib/site.ts");
@@ -126,6 +125,37 @@ test("an unknown model state has its own label and neutral style", () => {
   assert.ok(html.includes("Unknown"), "unknown state is missing its text label");
   assert.ok(html.includes("border-[#57534e]"), "unknown state is missing its neutral style");
   assert.equal(html.includes("Standby"), false);
+});
+
+const HISTORY_LINE_1 = "Daily uptime for the last 90 days.";
+const HISTORY_LINE_2 = "Service updates are captured every 5 minutes, then updated here every 60 seconds.";
+const HISTORY_LINE_3 = "For models latency is not inference speed.";
+
+test("status page shows the three history lines, with the third in italics", () => {
+  const model = fixturePageModel();
+  const html = renderToStaticMarkup(React.createElement(StatusBoard, { initial: model }));
+  assert.ok(html.includes(HISTORY_LINE_1), "missing history line 1");
+  assert.ok(html.includes(HISTORY_LINE_2), "missing history line 2");
+  assert.ok(html.includes(HISTORY_LINE_3), "missing history line 3");
+  const italic = html.match(/<(em|i)\b[^>]*>\s*For models latency is not inference speed\.\s*<\/\1>/);
+  const italicClass = /<(?:p|span|div)\b[^>]*class="[^"]*\bitalic\b[^"]*"[^>]*>\s*For models latency is not inference speed\./.test(
+    html,
+  );
+  assert.ok(italic || italicClass, "history line 3 is not rendered in italics");
+  assert.equal(html.includes("For models, the number is the gw1 health route"), false, "old model latency note is still present");
+  const line1At = html.indexOf(HISTORY_LINE_1);
+  const line2At = html.indexOf(HISTORY_LINE_2);
+  const line3At = html.indexOf(HISTORY_LINE_3);
+  assert.ok(line1At < line2At && line2At < line3At, "history lines are not in order");
+});
+
+test("rendered /status HTML does not contain UptimeRobot", () => {
+  const model = fixturePageModel();
+  const live = { ...model, source: "live", stale: false };
+  const fixtureHtml = renderToStaticMarkup(React.createElement(StatusBoard, { initial: model }));
+  const liveHtml = renderToStaticMarkup(React.createElement(StatusBoard, { initial: live }));
+  assert.equal(/uptimerobot/i.test(fixtureHtml), false, "fixture /status HTML contains UptimeRobot");
+  assert.equal(/uptimerobot/i.test(liveHtml), false, "live /status HTML contains UptimeRobot");
 });
 
 test("mocked /api/status payload renders eight labeled rows", () => {
