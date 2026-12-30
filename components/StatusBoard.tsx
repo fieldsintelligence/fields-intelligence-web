@@ -3,8 +3,9 @@
 import { useEffect, useState } from "react";
 import type { StatusDay, StatusMonitor, StatusPageModel } from "@/lib/status/map";
 
-const MODEL_LINE =
-  "For models, the number is the gw1 health route's probe time, not inference speed.";
+const HISTORY_LINE_1 = "Daily uptime for the last 90 days.";
+const HISTORY_LINE_2 = "Service updates are captured every 5 minutes, then updated here every 60 seconds.";
+const HISTORY_LINE_3 = "For models latency is not inference speed.";
 
 const STATE_LABEL: Record<StatusMonitor["state"], string> = {
   up: "Up",
@@ -92,15 +93,14 @@ export function StatusBoard({ initial }: { initial: StatusPageModel }) {
           Service status
         </h1>
         <div aria-hidden="true" className="mt-5 h-px w-16 bg-brass" />
-        <p className="mt-5 max-w-3xl text-base leading-relaxed text-navy">
-          UptimeRobot checks each service every 5 minutes. This page reads those
-          results from Fields Intelligence and refreshes every 60 seconds.
+        <p className="mt-5 max-w-3xl text-base leading-relaxed text-navy">{HISTORY_LINE_1}</p>
+        <p className="mt-3 max-w-3xl text-base leading-relaxed text-navy">{HISTORY_LINE_2}</p>
+        <p className="mt-3 max-w-3xl text-base leading-relaxed text-navy">
+          <em>{HISTORY_LINE_3}</em>
         </p>
-        <p className="mt-3 max-w-3xl text-base leading-relaxed text-navy">{MODEL_LINE}</p>
-        <p className="mt-3 text-sm text-navy">{model.historyLabel}</p>
         {model.source === "fixture" ? (
           <p className="mt-4 rounded-lg border border-line bg-cream px-4 py-3 text-sm text-navy" role="status">
-            Preview data. This is invented fixture status, not a live UptimeRobot reading.
+            Preview data. This is invented fixture status, not a live reading.
           </p>
         ) : null}
         {model.stale ? (

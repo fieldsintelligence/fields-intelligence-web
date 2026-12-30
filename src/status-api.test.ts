@@ -84,8 +84,8 @@ test("caches a live UptimeRobot response for 60 seconds", async () => {
     const first = await getStatus();
     const second = await getStatus();
     assert.equal(first.status, 200);
-    assert.equal(first.json.source, "uptimerobot");
-    assert.equal(second.json.source, "uptimerobot");
+    assert.equal(first.json.source, "live");
+    assert.equal(second.json.source, "live");
     assert.equal(uptimeRobotFetches, 1);
     const liveMonitors = first.json.monitors as { name: string; averageResponseMs: number | null }[];
     assert.equal(liveMonitors.find((monitor) => monitor.name === "Public site")?.averageResponseMs, 42);
@@ -126,13 +126,13 @@ test("serves the last good response with stale true and hides the upstream error
   try {
     const fresh = await getStatus();
     assert.equal(fresh.json.stale, false);
-    assert.equal(fresh.json.source, "uptimerobot");
+    assert.equal(fresh.json.source, "live");
     mode = "fail";
     now += 301_000;
     const stale = await getStatus();
     assert.equal(stale.status, 200);
     assert.equal(stale.json.stale, true);
-    assert.equal(stale.json.source, "uptimerobot");
+    assert.equal(stale.json.source, "live");
     assert.equal(Array.isArray(stale.json.monitors), true);
     assert.equal((stale.json.monitors as unknown[]).length, 8);
     assert.equal(stale.text.includes(UPSTREAM_ERROR), false);
@@ -199,7 +199,7 @@ test("a malformed upstream payload is rejected safely and does not leak", async 
     const stale = await getStatus();
     assert.equal(stale.status, 200);
     assert.equal(stale.json.stale, true);
-    assert.equal(stale.json.source, "uptimerobot");
+    assert.equal(stale.json.source, "live");
     assert.equal((stale.json.monitors as unknown[]).length, 8);
     assert.equal(stale.text.includes(UPSTREAM_ERROR), false);
     assert.equal(stale.text.includes("not-an-array"), false);
@@ -564,6 +564,26 @@ test("an unrelated monitor does not reject the getMonitors response", () => {
   assert.ok(parsed, "unrelated monitor rejected the response");
   assert.equal(parsed.monitors.length, 1);
   assert.equal(parsed.monitors[0]?.url, "https://fieldsintelligence.com/");
+});
+
+test("the /api/status historyLabel does not contain UptimeRobot", async () => {
+  const previous = process.env.UPTIMEROBOT_API_KEY;
+  const previousEnv = process.env.VERCEL_ENV;
+  delete process.env.UPTIMEROBOT_API_KEY;
+  process.env.VERCEL_ENV = "preview";
+  status.resetStatusCache();
+  try {
+    const { json, text } = await getStatus();
+    assert.equal(typeof json.historyLabel, "string");
+    assert.equal(/uptimerobot/i.test(String(json.historyLabel)), false, "historyLabel contains UptimeRobot");
+    assert.equal(/uptimerobot/i.test(text), false, "/api/status payload contains UptimeRobot");
+  } finally {
+    if (previous === undefined) delete process.env.UPTIMEROBOT_API_KEY;
+    else process.env.UPTIMEROBOT_API_KEY = previous;
+    if (previousEnv === undefined) delete process.env.VERCEL_ENV;
+    else process.env.VERCEL_ENV = previousEnv;
+    status.resetStatusCache();
+  }
 });
 
 test("the public status payload has no monitor IDs", async () => {

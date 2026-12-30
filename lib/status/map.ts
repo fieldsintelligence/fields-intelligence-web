@@ -16,7 +16,7 @@ export type StatusMonitor = {
 };
 
 export type StatusPageModel = {
-  source: "uptimerobot" | "fixture";
+  source: "live" | "fixture";
   stale: boolean;
   checkedAt: string;
   historyDays: number;
@@ -112,10 +112,10 @@ export function mapUptimeRobotToPage(payload: unknown, options: MapOptions): Sta
   });
 
   const historyDays = HISTORY_DAYS;
-  const historyLabel = "Daily uptime for the last 90 days. UptimeRobot Free keeps 3 months of history.";
+  const historyLabel = "Daily uptime for the last 90 days.";
 
   return {
-    source: options.source,
+    source: options.source === "fixture" ? "fixture" : "live",
     stale: options.stale,
     checkedAt: options.now.toISOString(),
     historyDays,
