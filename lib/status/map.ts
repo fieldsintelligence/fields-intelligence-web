@@ -291,9 +291,15 @@ export function mapUptimeRobotToPage(payload: unknown, options: MapOptions): Sta
     // WORKAROUND(uptimerobot-ratio-bug): v2 custom_uptime_ranges and
     // all_time_uptime_ratio return 0.000 for every range, including ranges
     // before create_datetime, while a monitor is currently down. Observed
-    // 2026-12-30 on fields-aux. Vendor ticket: TBD (filed 2026-12-30).
+    // 2026-12-30 on fields-aux. Vendor reference: UptimeRobot support email
+    // thread "API v2 getMonitors returns 0.000 uptime for every range, including
+    // before monitor creation, while a monitor is down"
+    // (support@uptimerobot.com). Support confirmed the bug on 2026-12-30 and
+    // passed it to their developers; no ticket number was issued and there is no
+    // fix ETA.
     // When the vendor patches this, remove dailyUptimeFromLogs and the logs
-    // request, and map daily bars from custom_uptime_ranges again.
+    // request, and map daily bars from custom_uptime_ranges again. Keep the
+    // create_datetime cutoff: support says pre-creation days may read 100.
     const fromLogs = raw ? dailyUptimeFromLogs(raw.logs, options.now, createdUtc) : null;
     const days = raw
       ? (fromLogs ?? parseDays(raw.custom_uptime_ranges, options.now, createdUtc))
