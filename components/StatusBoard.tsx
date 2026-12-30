@@ -23,9 +23,9 @@ function stateDot(state: StatusMonitor["state"]): string {
 
 function latencyTone(ms: number | null): { bucket: string; className: string } {
   if (ms === null) return { bucket: "No latency data", className: "text-navy" };
-  if (ms < 100) return { bucket: "fast", className: "text-[#14532d]" };
-  if (ms < 300) return { bucket: "moderate", className: "text-[#c2410c]" };
-  return { bucket: "slow", className: "text-[#7f1d1d]" };
+  if (ms < 300) return { bucket: "fast", className: "text-[#22c55e]" };
+  if (ms <= 500) return { bucket: "moderate", className: "text-[#f97316]" };
+  return { bucket: "slow", className: "text-[#ef4444]" };
 }
 
 function barTone(day: StatusDay): { label: string; className: string } {

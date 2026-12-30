@@ -57,9 +57,9 @@ function latencyParagraph(html: string, ms: number): { className: string; inner:
 test("latency figure is bold number and ms, with no visible bucket text", () => {
   const model = fixturePageModel();
   const samples = [
-    [86, "text-[#14532d]", "fast"],
-    [279, "text-[#c2410c]", "moderate"],
-    [1027, "text-[#7f1d1d]", "slow"],
+    [86, "text-[#22c55e]", "fast"],
+    [410, "text-[#f97316]", "moderate"],
+    [1027, "text-[#ef4444]", "slow"],
   ] as const;
   for (const [ms, className, bucket] of samples) {
     const next = {
@@ -84,22 +84,26 @@ test("latency figure is bold number and ms, with no visible bucket text", () => 
   const moderate = {
     ...model,
     monitors: model.monitors.map((monitor: { averageResponseMs: number | null }, index: number) =>
-      index === 0 ? { ...monitor, averageResponseMs: 279 } : monitor,
+      index === 0 ? { ...monitor, averageResponseMs: 410 } : monitor,
     ),
   };
   const moderateHtml = renderToStaticMarkup(React.createElement(StatusBoard, { initial: moderate }));
-  assert.equal(moderateHtml.includes("text-[#713f12]"), false, "100–299 ms still uses the yellow class");
+  assert.equal(moderateHtml.includes("text-[#713f12]"), false, "300–500 ms still uses the yellow class");
+  assert.equal(moderateHtml.includes("text-[#14532d]"), false, "300–500 ms still uses the old green class");
+  assert.equal(moderateHtml.includes("text-[#c2410c]"), false, "300–500 ms still uses the old orange class");
+  assert.equal(moderateHtml.includes("text-[#7f1d1d]"), false, "300–500 ms still uses the old red class");
 });
 
-test("latency colors change at 100 ms and 300 ms", () => {
+test("latency colors change at 300 ms and 500 ms", () => {
   const model = fixturePageModel();
   const samples = [
-    [99, "text-[#14532d]"],
-    [100, "text-[#c2410c]"],
-    [299, "text-[#c2410c]"],
-    [300, "text-[#7f1d1d]"],
+    [0, "text-[#22c55e]", "fast"],
+    [299, "text-[#22c55e]", "fast"],
+    [300, "text-[#f97316]", "moderate"],
+    [500, "text-[#f97316]", "moderate"],
+    [501, "text-[#ef4444]", "slow"],
   ] as const;
-  for (const [ms, className] of samples) {
+  for (const [ms, className, bucket] of samples) {
     const next = {
       ...model,
       monitors: model.monitors.map((monitor: { averageResponseMs: number | null }, index: number) =>
@@ -107,8 +111,10 @@ test("latency colors change at 100 ms and 300 ms", () => {
       ),
     };
     const html = renderToStaticMarkup(React.createElement(StatusBoard, { initial: next }));
+    const latency = latencyParagraph(html, ms);
     assert.ok(html.includes(`${ms} ms`), `missing ${ms} ms`);
-    assert.ok(html.includes(className), `${ms} ms did not use ${className}`);
+    assert.ok(latency.className.includes(className), `${ms} ms did not use ${className}`);
+    assert.match(latency.inner, new RegExp(`class="sr-only"[^>]*>\\s*${bucket}`));
   }
 });
 
