@@ -35,6 +35,11 @@ test("status page states the model latency line and refreshes from /api/status",
   const page = read("app/status/page.tsx");
   assert.ok(page.includes("Status") || board.includes("Status"));
   assert.ok(board.includes(MODEL_LINE), "missing the model latency explanation");
+  assert.match(
+    board,
+    /behind the \\"last checked\\" time\./,
+    "history line 2 quotes are not escaped in the StatusBoard source",
+  );
   assert.ok(board.includes("/api/status"), "board does not fetch /api/status");
   assert.ok(board.includes("60000") || board.includes("60_000"), "board does not refresh every 60 s");
   assert.ok(board.includes("Last checked"), "board does not show Last checked");
@@ -135,15 +140,22 @@ test("an unknown model state has its own label and neutral style", () => {
 
 const HISTORY_LINE_1 = "Daily uptime for the last 90 days.";
 const HISTORY_LINE_2 =
-  "Service updates are captured every 5 minutes. Updates are polled every 60 seconds, for a maximum delay of 6 minutes.";
+  'Status is captured every 5 minutes and refreshed here every minute. Status should be no more than 6 minutes behind the "last checked" time.';
 const HISTORY_LINE_3 = "For models, latency is not inference speed.";
 
 test("status page shows the three history lines, with the third in italics", () => {
   const model = fixturePageModel();
   const html = renderToStaticMarkup(React.createElement(StatusBoard, { initial: model }));
-  assert.ok(html.includes(HISTORY_LINE_1), "missing history line 1");
-  assert.ok(html.includes(HISTORY_LINE_2), "missing history line 2");
-  assert.ok(html.includes(HISTORY_LINE_3), "missing history line 3");
+  const decoded = html.replace(/&quot;/g, '"');
+  assert.ok(decoded.includes(HISTORY_LINE_1), "missing history line 1");
+  assert.ok(decoded.includes(HISTORY_LINE_2), "missing history line 2");
+  assert.ok(decoded.includes('"last checked"'), "history line 2 is missing the straight quotes around last checked");
+  assert.equal(
+    decoded.includes("Service updates are captured every 5 minutes. Updates are polled every 60 seconds, for a maximum delay of 6 minutes."),
+    false,
+    "old history line 2 is still present",
+  );
+  assert.ok(decoded.includes(HISTORY_LINE_3), "missing history line 3");
   const italic = html.match(/<(em|i)\b[^>]*>\s*For models, latency is not inference speed\.\s*<\/\1>/);
   const italicClass = /<(?:p|span|div)\b[^>]*class="[^"]*\bitalic\b[^"]*"[^>]*>\s*For models, latency is not inference speed\./.test(
     html,
@@ -151,9 +163,9 @@ test("status page shows the three history lines, with the third in italics", () 
   assert.ok(italic || italicClass, "history line 3 is not rendered in italics");
   assert.equal(html.includes("For models latency is not inference speed."), false, "history line 3 is missing the comma after models");
   assert.equal(html.includes("For models, the number is the gw1 health route"), false, "old model latency note is still present");
-  const line1At = html.indexOf(HISTORY_LINE_1);
-  const line2At = html.indexOf(HISTORY_LINE_2);
-  const line3At = html.indexOf(HISTORY_LINE_3);
+  const line1At = decoded.indexOf(HISTORY_LINE_1);
+  const line2At = decoded.indexOf(HISTORY_LINE_2);
+  const line3At = decoded.indexOf(HISTORY_LINE_3);
   assert.ok(line1At < line2At && line2At < line3At, "history lines are not in order");
 });
 

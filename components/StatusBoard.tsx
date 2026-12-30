@@ -5,7 +5,7 @@ import type { StatusDay, StatusMonitor, StatusPageModel } from "@/lib/status/map
 
 const HISTORY_LINE_1 = "Daily uptime for the last 90 days.";
 const HISTORY_LINE_2 =
-  "Service updates are captured every 5 minutes. Updates are polled every 60 seconds, for a maximum delay of 6 minutes.";
+  "Status is captured every 5 minutes and refreshed here every minute. Status should be no more than 6 minutes behind the \"last checked\" time.";
 const HISTORY_LINE_3 = "For models, latency is not inference speed.";
 
 const STATE_LABEL: Record<StatusMonitor["state"], string> = {
