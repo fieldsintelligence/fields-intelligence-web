@@ -14,7 +14,7 @@ The `/status` page and `/api/status` route use invented fixture data only in pre
 
 2. Set the **read-only** API key as `UPTIMEROBOT_API_KEY` in the Vercel project environment. Do not use a `NEXT_PUBLIC_` prefix, and do not paste the key into chat or the repository.
 
-3. Redeploy the preview so the route can call UptimeRobot. Confirm `/api/status` returns `source: "uptimerobot"` and `/status` no longer shows the fixture banner.
+3. Redeploy the preview so the route can call UptimeRobot. Confirm `/api/status` returns `source: "live"` and `/status` no longer shows the fixture banner.
 
 Production publish is a later tagged release. This document does not change the deploy path in `docs/deploy.md`.
 
