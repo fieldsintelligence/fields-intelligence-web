@@ -59,6 +59,7 @@ function monitor(input: {
 
 export const uptimeRobotFixture = {
   stat: "ok",
+  timezone: 0,
   pagination: {
     offset: 0,
     limit: 50,

@@ -138,6 +138,48 @@ test("an unknown model state has its own label and neutral style", () => {
   assert.equal(html.includes("Standby"), false);
 });
 
+test("no-data bars keep row length with a transparent fill, thin outline, and No data text", () => {
+  const model = fixturePageModel();
+  const html = renderToStaticMarkup(React.createElement(StatusBoard, { initial: model }));
+  const noData = html.match(/<span[^>]*title="[^"]*No data"[^>]*>/g) ?? [];
+  assert.ok(noData.length > 0, "fixture page is missing no-data bars");
+  for (const tag of noData) {
+    assert.match(tag, /bg-transparent/, `no-data bar is not transparent: ${tag}`);
+    assert.match(tag, /border/, `no-data bar is missing a thin outline: ${tag}`);
+    assert.equal(tag.includes("bg-[#4b5563]"), false, `no-data bar still uses the old grey fill: ${tag}`);
+  }
+  assert.match(html, /No data/);
+  const board = read("components/StatusBoard.tsx");
+  assert.match(board, /No data/);
+});
+
+test("status dots are 14 to 16 px and standby uses a light grey with a darker ring", () => {
+  const board = read("components/StatusBoard.tsx");
+  assert.match(board, /h-4 w-4|h-\[1[4-6]px\] w-\[1[4-6]px\]/, "status dot is not 14-16px");
+  assert.equal(board.includes("h-3 w-3"), false, "status dot is still 12px");
+  const model = fixturePageModel();
+  const html = renderToStaticMarkup(React.createElement(StatusBoard, { initial: model }));
+  assert.ok(html.includes("Standby"), "Standby text label is missing");
+  assert.ok(html.includes("bg-[#d1d5db]"), "standby dot is missing the light grey fill");
+  assert.ok(html.includes("#9ca3af"), "standby dot is missing the darker ring");
+  assert.equal(html.includes("bg-[#4b5563]"), false, "standby still uses the old dark grey");
+  assert.match(html, /h-4 w-4|h-\[1[4-6]px\]/);
+});
+
+test("standby history bars render as up green", () => {
+  const model = fixturePageModel();
+  const html = String(renderToStaticMarkup(React.createElement(StatusBoard, { initial: model })));
+  const rows = html.split("data-monitor-row");
+  const standbyRow = rows.find((row: string) => row.includes("fields-sec") && row.includes("Standby"));
+  assert.ok(standbyRow, "standby row is missing");
+  const bars = standbyRow.match(/<span[^>]*title="[^"]*100%"[^>]*>/g) ?? [];
+  assert.equal(bars.length, 90, "standby row is missing 90 history bars");
+  for (const tag of bars) {
+    assert.match(tag, /bg-\[#166534\]/, `standby history bar is not up green: ${tag}`);
+    assert.equal(tag.includes("bg-[#d1d5db]"), false, `standby history bar used the standby grey: ${tag}`);
+  }
+});
+
 const HISTORY_LINE_1 = "Daily uptime for the last 90 days.";
 const HISTORY_LINE_2 =
   'Status is captured every 5 minutes and refreshed here every minute. Status should be no more than 6 minutes behind the "last checked" time.';
