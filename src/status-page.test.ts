@@ -168,9 +168,9 @@ test("status dots are 14 to 16 px and standby uses a light grey with a darker ri
 
 test("standby history bars render as up green", () => {
   const model = fixturePageModel();
-  const html = renderToStaticMarkup(React.createElement(StatusBoard, { initial: model }));
+  const html = String(renderToStaticMarkup(React.createElement(StatusBoard, { initial: model })));
   const rows = html.split("data-monitor-row");
-  const standbyRow = rows.find((row) => row.includes("fields-sec") && row.includes("Standby"));
+  const standbyRow = rows.find((row: string) => row.includes("fields-sec") && row.includes("Standby"));
   assert.ok(standbyRow, "standby row is missing");
   const bars = standbyRow.match(/<span[^>]*title="[^"]*100%"[^>]*>/g) ?? [];
   assert.equal(bars.length, 90, "standby row is missing 90 history bars");
