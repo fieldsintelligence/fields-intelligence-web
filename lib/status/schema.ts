@@ -14,6 +14,7 @@ export const UPTIMEROBOT_MONITOR_STATUSES = [0, 1, 2, 8, 9] as const;
 
 export type GetMonitorsResponse = {
   stat: "ok";
+  timezone?: number;
   pagination?: { offset: number; limit: number; total: number };
   monitors: GetMonitorsMonitor[];
 };
@@ -27,6 +28,7 @@ export type GetMonitorsMonitor = {
   friendly_name: string;
   url: string;
   status: (typeof UPTIMEROBOT_MONITOR_STATUSES)[number];
+  create_datetime?: number;
   average_response_time?: string | number;
   custom_uptime_ranges: string | number;
   response_times?: ResponseTimeSample[];
@@ -80,6 +82,9 @@ function parseMonitor(value: unknown): GetMonitorsMonitor | null {
   if (typeof value.friendly_name !== "string" || value.friendly_name.length === 0) return null;
   if (typeof value.url !== "string" || value.url.length === 0) return null;
   if (!isStatus(value.status)) return null;
+  if (value.create_datetime !== undefined) {
+    if (typeof value.create_datetime !== "number" || !Number.isFinite(value.create_datetime)) return null;
+  }
   if (value.average_response_time !== undefined && parseNonNegative(value.average_response_time) === null) {
     return null;
   }
@@ -97,6 +102,7 @@ function parseMonitor(value: unknown): GetMonitorsMonitor | null {
     status: value.status,
     custom_uptime_ranges: history,
   };
+  if (typeof value.create_datetime === "number") monitor.create_datetime = value.create_datetime;
   if (value.average_response_time !== undefined) {
     monitor.average_response_time = value.average_response_time as string | number;
   }
@@ -128,6 +134,9 @@ export function parseGetMonitorsResponse(value: unknown): GetMonitorsResponse | 
     monitors.push(monitor);
   }
   const parsed: GetMonitorsResponse = { stat: "ok", monitors };
+  if (typeof value.timezone === "number" && Number.isFinite(value.timezone)) {
+    parsed.timezone = value.timezone;
+  }
   const pagination = parsePagination(value.pagination);
   if (pagination) parsed.pagination = pagination;
   return parsed;

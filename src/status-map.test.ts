@@ -255,3 +255,141 @@ test("does not copy upstream error text or monitor URLs into the page model", ()
   assert.equal(dumped.includes("api_key"), false);
   assert.equal("url" in (page.monitors[0] ?? {}), false);
 });
+
+const FULL_UP_90 = Array.from({ length: 90 }, () => "100.000").join("-");
+const BOUNDARY_NOW = new Date("2026-12-30T00:55:00.000Z");
+// 2026-12-29 00:00:00 UTC. The previous UTC day ends one second earlier.
+const CREATION_UTC = 1798502400;
+
+function utcFromRaw(raw: number, timezoneMinutes: number): number {
+  return raw - timezoneMinutes * 60;
+}
+
+function rawFromUtc(utc: number, timezoneMinutes: number): number {
+  return utc + timezoneMinutes * 60;
+}
+
+function monitorPayload(input: {
+  create_datetime: number;
+  timezone?: number;
+  ranges?: string;
+  response_times?: { datetime: number; value: number }[];
+}) {
+  return {
+    stat: "ok" as const,
+    ...(input.timezone === undefined ? {} : { timezone: input.timezone }),
+    monitors: [
+      {
+        friendly_name: "Public site",
+        url: "https://fieldsintelligence.com/",
+        status: 2,
+        create_datetime: input.create_datetime,
+        custom_uptime_ranges: input.ranges ?? FULL_UP_90,
+        response_times: input.response_times ?? [{ datetime: CREATION_UTC + 60, value: 42 }],
+      },
+    ],
+  };
+}
+
+function publicSiteDays(payload: unknown, now = BOUNDARY_NOW): Day[] {
+  const page = mapUptimeRobotToPage(payload, {
+    now,
+    health: {},
+    stale: false,
+    source: "uptimerobot",
+  }) as Page;
+  const site = page.monitors.find((monitor) => monitor.name === "Public site");
+  assert.ok(site, "Public site missing from mapped page");
+  return site.days;
+}
+
+test("a day ending one second before creation is no data, and the creation day counts", () => {
+  const days = publicSiteDays(
+    monitorPayload({ create_datetime: CREATION_UTC, timezone: 0 }),
+  );
+  const before = days.find((day) => day.date === "2026-12-28");
+  const created = days.find((day) => day.date === "2026-12-29");
+  const today = days.find((day) => day.date === "2026-12-30");
+  assert.equal(before?.uptime, null, "day ending one second before creation should be no data");
+  assert.equal(created?.uptime, 100, "the creation day itself should count as data");
+  assert.equal(today?.uptime, 100);
+  assert.equal(days.filter((day) => day.date < "2026-12-29").every((day) => day.uptime === null), true);
+});
+
+test("days before creation stay no data when custom_uptime_ranges reports 100.000", () => {
+  const days = publicSiteDays(
+    monitorPayload({
+      create_datetime: rawFromUtc(Date.parse("2026-12-29T23:34:42.000Z") / 1000, -600),
+      timezone: -600,
+    }),
+  );
+  assert.equal(days.find((day) => day.date === "2026-12-28")?.uptime, null);
+  assert.equal(days.find((day) => day.date === "2026-12-29")?.uptime, 100);
+  assert.equal(days.every((day) => day.date >= "2026-12-29" || day.uptime === null), true);
+});
+
+test("offset normalization handles negative, positive, and zero offsets", () => {
+  const cases = [
+    { timezone: -600, label: "negative UTC-10" },
+    { timezone: 540, label: "positive UTC+9" },
+    { timezone: 0, label: "zero UTC" },
+  ] as const;
+  for (const { timezone, label } of cases) {
+    const raw = rawFromUtc(CREATION_UTC, timezone);
+    assert.equal(utcFromRaw(raw, timezone), CREATION_UTC, `${label} helper`);
+    const days = publicSiteDays(monitorPayload({ create_datetime: raw, timezone }));
+    assert.equal(days.find((day) => day.date === "2026-12-28")?.uptime, null, `${label} pre-creation day`);
+    assert.equal(days.find((day) => day.date === "2026-12-29")?.uptime, 100, `${label} creation day`);
+  }
+
+  const positiveRaw = rawFromUtc(Date.parse("2026-12-29T23:34:42.000Z") / 1000, 600);
+  const positiveDays = publicSiteDays(
+    monitorPayload({ create_datetime: positiveRaw, timezone: 600 }),
+  );
+  assert.equal(
+    positiveDays.find((day) => day.date === "2026-12-29")?.uptime,
+    100,
+    "positive offset must not push the creation day into no data",
+  );
+});
+
+test("when timezone is missing, a day is no data only if it ends before the earliest plausible creation", () => {
+  const raw = CREATION_UTC;
+  const days = publicSiteDays(monitorPayload({ create_datetime: raw }));
+  // Earliest plausible UTC is raw minus the maximum ahead-of-UTC offset (14 h).
+  const earliest = raw - 14 * 3600;
+  for (const day of days) {
+    const end = Date.parse(`${day.date}T23:59:59.000Z`) / 1000;
+    if (end < earliest) assert.equal(day.uptime, null, `${day.date} ends before earliest plausible creation`);
+  }
+  assert.equal(days.find((day) => day.date === "2026-12-29")?.uptime, 100);
+});
+
+test("an empty custom_uptime_ranges gap stays no data after the monitor exists", () => {
+  const ranges = Array.from({ length: 90 }, (_, index) => (index === 89 ? "" : "100.000")).join("-");
+  const days = publicSiteDays(
+    monitorPayload({
+      create_datetime: rawFromUtc(Date.parse("2026-12-01T12:00:00.000Z") / 1000, 0),
+      timezone: 0,
+      ranges,
+    }),
+  );
+  assert.equal(days.find((day) => day.date === "2026-12-30")?.uptime, null);
+  assert.equal(days.find((day) => day.date === "2026-12-29")?.uptime, 100);
+});
+
+test("latency uses the newest sample even when older creation-window samples are present", () => {
+  const page = mapUptimeRobotToPage(
+    monitorPayload({
+      create_datetime: CREATION_UTC,
+      timezone: 0,
+      response_times: [
+        { datetime: CREATION_UTC + 60, value: 817 },
+        { datetime: CREATION_UTC + 3600, value: 79 },
+        { datetime: CREATION_UTC + 7200, value: 64 },
+      ],
+    }),
+    { now: BOUNDARY_NOW, health: {}, stale: false, source: "uptimerobot" },
+  ) as Page;
+  assert.equal(page.monitors.find((monitor) => monitor.name === "Public site")?.averageResponseMs, 64);
+});

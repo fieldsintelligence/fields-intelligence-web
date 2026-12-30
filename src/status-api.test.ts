@@ -607,6 +607,63 @@ test("the public status payload has no monitor IDs", async () => {
   }
 });
 
+test("the schema keeps timezone and create_datetime for no-data mapping", () => {
+  const parsed = schema.parseGetMonitorsResponse({
+    stat: "ok",
+    timezone: -600,
+    monitors: [
+      {
+        friendly_name: "Public site",
+        url: "https://fieldsintelligence.com/",
+        status: 2,
+        create_datetime: 1798515282,
+        custom_uptime_ranges: Array.from({ length: 90 }, () => "100.000").join("-"),
+      },
+    ],
+  });
+  assert.ok(parsed, "payload with timezone and create_datetime was rejected");
+  assert.equal(parsed.timezone, -600);
+  assert.equal(parsed.monitors[0]?.create_datetime, 1798515282);
+});
+
+test("getMonitors asks for timezone and a recent response_times window", async () => {
+  const previous = process.env.UPTIMEROBOT_API_KEY;
+  process.env.UPTIMEROBOT_API_KEY = INVENTED_UPTIMEROBOT_KEY;
+  status.resetStatusCache();
+  const original = globalThis.fetch;
+  const originalNow = Date.now;
+  const now = Date.parse("2026-12-30T00:55:00.000Z");
+  Date.now = () => now;
+  let bodyText = "";
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (url.includes("uptimerobot.com")) {
+      bodyText = String(init?.body ?? "");
+      return jsonResponse(uptimeRobotFixture);
+    }
+    return jsonResponse({ status: "up" });
+  }) as typeof fetch;
+  try {
+    const { status: code } = await getStatus();
+    assert.equal(code, 200);
+    const params = new URLSearchParams(bodyText);
+    assert.equal(params.get("timezone"), "1", "getMonitors did not request timezone=1");
+    assert.equal(params.get("response_times"), "1");
+    const start = Number(params.get("response_times_start_date"));
+    const end = Number(params.get("response_times_end_date"));
+    assert.equal(Number.isFinite(start) && Number.isFinite(end), true, "missing response_times date window");
+    assert.equal(end - start <= 7 * 86400, true, "response_times window exceeds 7 days");
+    assert.equal(end >= now / 1000 - 120, true, "response_times window does not reach now");
+    assert.equal(start <= now / 1000 - 3600, true, "response_times window is shorter than 1 hour");
+  } finally {
+    globalThis.fetch = original;
+    Date.now = originalNow;
+    if (previous === undefined) delete process.env.UPTIMEROBOT_API_KEY;
+    else process.env.UPTIMEROBOT_API_KEY = previous;
+    status.resetStatusCache();
+  }
+});
+
 test("live mapping marks the unloaded GB300 model as standby", async () => {
   const previous = process.env.UPTIMEROBOT_API_KEY;
   process.env.UPTIMEROBOT_API_KEY = INVENTED_UPTIMEROBOT_KEY;

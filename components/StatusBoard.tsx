@@ -19,7 +19,7 @@ function stateDot(state: StatusMonitor["state"]): string {
   if (state === "up") return "bg-[#166534]";
   if (state === "down") return "bg-[#991b1b]";
   if (state === "unknown") return "border-2 border-[#57534e] bg-transparent";
-  return "bg-[#4b5563]";
+  return "bg-[#d1d5db] ring-1 ring-[#9ca3af]";
 }
 
 function latencyTone(ms: number | null): { bucket: string; className: string } {
@@ -30,7 +30,9 @@ function latencyTone(ms: number | null): { bucket: string; className: string } {
 }
 
 function barTone(day: StatusDay): { label: string; className: string } {
-  if (day.uptime === null) return { label: "No data", className: "bg-[#4b5563]" };
+  if (day.uptime === null) {
+    return { label: "No data", className: "border border-[#a8a29e] bg-transparent" };
+  }
   if (day.uptime >= 100) return { label: "100% uptime", className: "bg-[#166534]" };
   if (day.uptime >= 95) return { label: "Below 100% uptime", className: "bg-[#854d0e]" };
   return { label: "Below 95% uptime", className: "bg-[#991b1b]" };
@@ -100,7 +102,7 @@ function DayBars({ days }: { days: StatusDay[] }) {
     <ol className="flex min-w-0 flex-1 items-end gap-px overflow-x-auto" aria-label="Daily uptime">
       {days.map((day) => {
         const tone = barTone(day);
-        const percent = day.uptime === null ? "no data" : `${day.uptime}%`;
+        const percent = day.uptime === null ? "No data" : `${day.uptime}%`;
         const tip = `${day.date}: ${percent}`;
         return (
           <li key={day.date} className="min-w-0 max-w-2 flex-1">
@@ -182,7 +184,7 @@ export function StatusBoard({ initial }: { initial: StatusPageModel }) {
                   <div className="flex min-w-48 items-center gap-3">
                     <span
                       aria-hidden="true"
-                      className={`inline-block h-3 w-3 rounded-full ${stateDot(monitor.state)}`}
+                      className={`inline-block h-4 w-4 shrink-0 rounded-full ${stateDot(monitor.state)}`}
                     />
                     <div>
                       <p className="font-medium text-navy">{monitor.name}</p>

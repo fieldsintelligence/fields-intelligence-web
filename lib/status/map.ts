@@ -35,10 +35,35 @@ type RawMonitor = {
   friendly_name?: unknown;
   url?: unknown;
   status?: unknown;
+  create_datetime?: unknown;
   average_response_time?: unknown;
   custom_uptime_ranges?: unknown;
   response_times?: unknown;
 };
+
+// IANA offsets run from UTC-12 to UTC+14. Used only when timezone is missing.
+const MAX_AHEAD_SECONDS = 14 * 3600;
+
+function timezoneMinutes(payload: unknown): number | null {
+  const value = (payload as { timezone?: unknown })?.timezone;
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+// v2 packs some epochs in the account zone. Live measurement: timezone -600
+// (minutes, UTC-10) and true UTC = raw - timezone * 60.
+export function utcFromUptimeRobotEpoch(raw: number, timezone: number | null): number {
+  if (timezone === null) return raw - MAX_AHEAD_SECONDS;
+  return raw - timezone * 60;
+}
+
+function dayEndUtc(date: string): number {
+  return Date.parse(`${date}T23:59:59.000Z`) / 1000;
+}
+
+function creationCutoff(raw: unknown, timezone: number | null): number | null {
+  if (typeof raw !== "number" || !Number.isFinite(raw)) return null;
+  return utcFromUptimeRobotEpoch(raw, timezone);
+}
 
 function utcDate(now: Date, daysAgo: number): string {
   const date = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
@@ -64,7 +89,7 @@ function newestResponseMs(samples: unknown): number | null {
   return newestValue;
 }
 
-function parseDays(ranges: unknown, now: Date): StatusDay[] {
+function parseDays(ranges: unknown, now: Date, createdUtc: number | null): StatusDay[] {
   const text = typeof ranges === "number" && Number.isFinite(ranges) ? String(ranges) : ranges;
   const parts =
     typeof text === "string" && text.length > 0 ? text.split("-").slice(-HISTORY_DAYS) : [];
@@ -72,9 +97,11 @@ function parseDays(ranges: unknown, now: Date): StatusDay[] {
   const days = parts.map((part, index) => {
     const trimmed = part.trim();
     const uptime = trimmed === "" ? null : Number(trimmed);
+    const date = utcDate(now, count - 1 - index);
+    const beforeCreation = createdUtc !== null && dayEndUtc(date) < createdUtc;
     return {
-      date: utcDate(now, count - 1 - index),
-      uptime: uptime !== null && Number.isFinite(uptime) ? uptime : null,
+      date,
+      uptime: beforeCreation ? null : uptime !== null && Number.isFinite(uptime) ? uptime : null,
     };
   });
   const padded: StatusDay[] = [];
@@ -92,6 +119,7 @@ export function mapUptimeRobotToPage(payload: unknown, options: MapOptions): Sta
   const monitors = Array.isArray((payload as { monitors?: unknown })?.monitors)
     ? ((payload as { monitors: RawMonitor[] }).monitors ?? [])
     : [];
+  const timezone = timezoneMinutes(payload);
   const byUrl = new Map<string, RawMonitor>();
   for (const monitor of monitors) {
     if (typeof monitor.url === "string") byUrl.set(normalizeMonitorUrl(monitor.url), monitor);
@@ -102,7 +130,10 @@ export function mapUptimeRobotToPage(payload: unknown, options: MapOptions): Sta
     let state = raw ? baseState(raw.status) : "unknown";
     const health = options.health[spec.url]?.status;
     if (spec.standbyCapable && state === "up" && health === "standby") state = "standby";
-    const days = raw ? parseDays(raw.custom_uptime_ranges, options.now) : parseDays("", options.now);
+    const createdUtc = raw ? creationCutoff(raw.create_datetime, timezone) : null;
+    const days = raw
+      ? parseDays(raw.custom_uptime_ranges, options.now, createdUtc)
+      : parseDays("", options.now, null);
     return {
       name: spec.name,
       state,
