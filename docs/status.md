@@ -33,9 +33,9 @@ Production publish is a later tagged release. This document does not change the 
 
 WORKAROUND(uptimerobot-ratio-bug): UptimeRobot v2 `custom_uptime_ranges` and `all_time_uptime_ratio` return `0.000` for every range, including ranges before `create_datetime`, while a monitor is currently down. Observed 2026-12-30 on fields-aux. The status mapper rebuilds each UTC day's uptime from monitor logs until the vendor patch lands. If `logs` is absent, mapping still uses `custom_uptime_ranges`.
 
-Vendor ticket: TBD (filed 2026-12-30)
+Vendor reference: UptimeRobot support email thread "API v2 getMonitors returns 0.000 uptime for every range, including before monitor creation, while a monitor is down" (support@uptimerobot.com). Support confirmed the bug on 2026-12-30 and passed it to their developers; no ticket number was issued and there is no fix ETA.
 
-When UptimeRobot patches the ratios, remove `dailyUptimeFromLogs`, stop requesting logs, and map daily bars from `custom_uptime_ranges` again.
+When UptimeRobot patches the ratios, remove `dailyUptimeFromLogs`, stop requesting logs, and map daily bars from `custom_uptime_ranges` again. Keep the `create_datetime` cutoff, because support says days before a monitor existed may read 100% once it recovers.
 
 Docs:
 
