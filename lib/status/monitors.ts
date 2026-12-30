@@ -14,6 +14,6 @@ export const STATUS_MONITORS: readonly MonitorSpec[] = specs;
 
 export const HISTORY_DAYS = 90;
 export const CHECK_INTERVAL_SECONDS = 300;
-export const STATUS_CACHE_MS = 300_000;
+export const STATUS_CACHE_MS = 60_000;
 export const STATUS_FAILURE_CACHE_MS = 15_000;
 export const STATUS_FETCH_TIMEOUT_MS = 8_000;

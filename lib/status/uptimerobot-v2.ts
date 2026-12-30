@@ -15,7 +15,7 @@ export const uptimeRobotV2Source: StatusSource = {
       api_key: apiKey,
       format: "json",
       response_times: "1",
-      response_times_limit: "1",
+      response_times_limit: "3",
       custom_uptime_ranges: dailyUptimeRanges(now),
     });
     const response = await fetch(UPTIMEROBOT_GET_MONITORS, {

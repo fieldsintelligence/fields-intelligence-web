@@ -48,6 +48,7 @@ test("matches monitors by URL rather than by name", () => {
           status: 9,
           average_response_time: "1.000",
           custom_uptime_ranges: "100.000",
+          response_times: [{ datetime: 1767024000, value: 1 }],
         },
         {
           friendly_name: "Renamed public site",
@@ -55,6 +56,7 @@ test("matches monitors by URL rather than by name", () => {
           status: 2,
           average_response_time: "42.500",
           custom_uptime_ranges: "100.000",
+          response_times: [{ datetime: 1767024000, value: 42.5 }],
         },
       ],
     },
@@ -87,6 +89,7 @@ test("a monitor named fieldsintelligence.com matches Public site by URL", () => 
           status: 2,
           average_response_time: "42.500",
           custom_uptime_ranges: "100.000",
+          response_times: [{ datetime: 1767024000, value: 42.5 }],
         },
       ],
     },
@@ -125,10 +128,10 @@ test("maps UptimeRobot up and down, and standby from the health body", () => {
   assert.equal(byName["fields-aux"]?.state, "up");
 });
 
-test("maps average response time and leaves a missing average null", () => {
+test("maps the newest response time and leaves a missing sample null", () => {
   const page = mapped();
   const byName = Object.fromEntries(page.monitors.map((monitor) => [monitor.name, monitor]));
-  assert.equal(byName["Public site"]?.averageResponseMs, 42.5);
+  assert.equal(byName["Public site"]?.averageResponseMs, 42);
   assert.equal(byName["fi-auth installer (sh)"]?.averageResponseMs, 410);
   const missing = mapUptimeRobotToPage(
     {
@@ -146,6 +149,70 @@ test("maps average response time and leaves a missing average null", () => {
     { now: new Date(FIXTURE_NOW_ISO), health: {}, stale: false, source: "uptimerobot" },
   ) as Page;
   assert.equal(missing.monitors[0]?.averageResponseMs, null);
+});
+
+test("shows the newest response_times sample by datetime, not array order", () => {
+  const page = mapUptimeRobotToPage(
+    {
+      stat: "ok",
+      monitors: [
+        {
+          friendly_name: "Public site",
+          url: "https://fieldsintelligence.com/",
+          status: 2,
+          average_response_time: "1027.000",
+          custom_uptime_ranges: "100.000",
+          response_times: [
+            { datetime: 1767115200, value: 1027 },
+            { datetime: 1767116400, value: 623 },
+            { datetime: 1767115500, value: 79 },
+            { datetime: 1767115800, value: 109 },
+            { datetime: 1767116100, value: 119 },
+          ],
+        },
+      ],
+    },
+    { now: new Date(FIXTURE_NOW_ISO), health: {}, stale: false, source: "uptimerobot" },
+  ) as Page;
+  const site = page.monitors.find((monitor) => monitor.name === "Public site");
+  assert.equal(site?.averageResponseMs, 623);
+});
+
+test("empty or missing response_times shows no latency figure", () => {
+  const missing = mapUptimeRobotToPage(
+    {
+      stat: "ok",
+      monitors: [
+        {
+          friendly_name: "Public site",
+          url: "https://fieldsintelligence.com/",
+          status: 2,
+          average_response_time: "1027.000",
+          custom_uptime_ranges: "100.000",
+        },
+      ],
+    },
+    { now: new Date(FIXTURE_NOW_ISO), health: {}, stale: false, source: "uptimerobot" },
+  ) as Page;
+  assert.equal(missing.monitors.find((monitor) => monitor.name === "Public site")?.averageResponseMs, null);
+
+  const empty = mapUptimeRobotToPage(
+    {
+      stat: "ok",
+      monitors: [
+        {
+          friendly_name: "Public site",
+          url: "https://fieldsintelligence.com/",
+          status: 2,
+          average_response_time: "1027.000",
+          custom_uptime_ranges: "100.000",
+          response_times: [],
+        },
+      ],
+    },
+    { now: new Date(FIXTURE_NOW_ISO), health: {}, stale: false, source: "uptimerobot" },
+  ) as Page;
+  assert.equal(empty.monitors.find((monitor) => monitor.name === "Public site")?.averageResponseMs, null);
 });
 
 test("always shows 90 daily bars and greys days before the monitor existed", () => {

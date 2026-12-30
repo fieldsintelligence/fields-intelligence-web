@@ -62,7 +62,7 @@ test("missing UPTIMEROBOT_API_KEY returns fixture data, not a 500", async () => 
   }
 });
 
-test("caches a live UptimeRobot response for 300 seconds", async () => {
+test("caches a live UptimeRobot response for 60 seconds", async () => {
   const previous = process.env.UPTIMEROBOT_API_KEY;
   process.env.UPTIMEROBOT_API_KEY = INVENTED_UPTIMEROBOT_KEY;
   status.resetStatusCache();
@@ -87,12 +87,14 @@ test("caches a live UptimeRobot response for 300 seconds", async () => {
     assert.equal(first.json.source, "uptimerobot");
     assert.equal(second.json.source, "uptimerobot");
     assert.equal(uptimeRobotFetches, 1);
-    now += 299_000;
+    const liveMonitors = first.json.monitors as { name: string; averageResponseMs: number | null }[];
+    assert.equal(liveMonitors.find((monitor) => monitor.name === "Public site")?.averageResponseMs, 42);
+    now += 59_900;
     await getStatus();
-    assert.equal(uptimeRobotFetches, 1);
-    now += 2_000;
+    assert.equal(uptimeRobotFetches, 1, "cache hit at 59.9 s");
+    now += 100;
     await getStatus();
-    assert.equal(uptimeRobotFetches, 2);
+    assert.equal(uptimeRobotFetches, 2, "refetch at 60 s");
   } finally {
     globalThis.fetch = original;
     Date.now = originalNow;
@@ -341,6 +343,25 @@ test("the schema ignores unused monitor fields and rejects bad latency or days",
   const badLatency = structuredClone(base);
   badLatency.monitors[0]!.average_response_time = "-1";
   assert.equal(schema.parseGetMonitorsResponse(badLatency), null);
+  const validTimes = structuredClone(base) as typeof base & {
+    monitors: Array<(typeof base.monitors)[0] & { response_times?: unknown }>;
+  };
+  validTimes.monitors[0]!.response_times = [
+    { datetime: 1767116400, value: 623 },
+    { datetime: 1767115200, value: 1027 },
+  ];
+  const parsedTimes = schema.parseGetMonitorsResponse(validTimes);
+  assert.ok(parsedTimes, "valid response_times rejected the response");
+  assert.deepEqual(parsedTimes.monitors[0]?.response_times, [
+    { datetime: 1767116400, value: 623 },
+    { datetime: 1767115200, value: 1027 },
+  ]);
+  const badTimes = structuredClone(validTimes);
+  badTimes.monitors[0]!.response_times = [{ datetime: 1767116400, value: -1 }];
+  assert.equal(schema.parseGetMonitorsResponse(badTimes), null);
+  const badDatetime = structuredClone(validTimes);
+  badDatetime.monitors[0]!.response_times = [{ datetime: "1767116400", value: 623 }];
+  assert.equal(schema.parseGetMonitorsResponse(badDatetime), null);
   const badDay = structuredClone(base);
   badDay.monitors[0]!.custom_uptime_ranges = `${Array.from({ length: 89 }, () => "100.000").join("-")}-150.000`;
   assert.equal(schema.parseGetMonitorsResponse(badDay), null);
@@ -479,7 +500,7 @@ test("a gw1 failure does not keep an old Down when UptimeRobot now reports up", 
   }
 });
 
-test("a gw1 failure keeps the UptimeRobot reading cached for 300 seconds", async () => {
+test("a gw1 failure keeps the UptimeRobot reading cached for 60 seconds", async () => {
   const previous = process.env.UPTIMEROBOT_API_KEY;
   process.env.UPTIMEROBOT_API_KEY = INVENTED_UPTIMEROBOT_KEY;
   status.resetStatusCache();
@@ -509,7 +530,7 @@ test("a gw1 failure keeps the UptimeRobot reading cached for 300 seconds", async
     assert.equal(second.json.stale, true);
     assert.equal(uptimeRobotFetches, 1);
     assert.equal(healthFetches > healthAfterFirst, true);
-    now += 300_000;
+    now += 60_000;
     await getStatus();
     assert.equal(uptimeRobotFetches, 2);
   } finally {

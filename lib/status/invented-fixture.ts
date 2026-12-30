@@ -49,7 +49,11 @@ function monitor(input: {
     is_group_main: 0,
     average_response_time: input.average_response_time,
     custom_uptime_ranges: input.custom_uptime_ranges,
-    response_times: [{ datetime: 1767024000, value: input.responseMs }],
+    response_times: [
+      { datetime: 1767023700, value: input.responseMs + 17 },
+      { datetime: 1767024000, value: input.responseMs },
+      { datetime: 1767023850, value: input.responseMs + 8 },
+    ],
   };
 }
 

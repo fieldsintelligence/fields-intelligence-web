@@ -4,6 +4,7 @@
 // average_response_time and custom_uptime_ranges are documented as rational
 // numbers with 3 decimals. The published JSON example does not include them,
 // so both a number and a 3-decimal string are accepted.
+// response_times entries are { datetime: number, value: number >= 0 }.
 // Unused monitor fields, including a null sub_type, are ignored.
 
 import { HISTORY_DAYS, STATUS_MONITORS } from "./monitors";
@@ -17,12 +18,18 @@ export type GetMonitorsResponse = {
   monitors: GetMonitorsMonitor[];
 };
 
+export type ResponseTimeSample = {
+  datetime: number;
+  value: number;
+};
+
 export type GetMonitorsMonitor = {
   friendly_name: string;
   url: string;
   status: (typeof UPTIMEROBOT_MONITOR_STATUSES)[number];
   average_response_time?: string | number;
   custom_uptime_ranges: string | number;
+  response_times?: ResponseTimeSample[];
 };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -40,6 +47,18 @@ function parseNonNegative(value: unknown): number | null {
     if (Number.isFinite(parsed) && parsed >= 0) return parsed;
   }
   return null;
+}
+
+function parseResponseTimes(value: unknown): ResponseTimeSample[] | null {
+  if (!Array.isArray(value)) return null;
+  const samples: ResponseTimeSample[] = [];
+  for (const entry of value) {
+    if (!isRecord(entry)) return null;
+    if (typeof entry.datetime !== "number" || !Number.isFinite(entry.datetime)) return null;
+    if (typeof entry.value !== "number" || !Number.isFinite(entry.value) || entry.value < 0) return null;
+    samples.push({ datetime: entry.datetime, value: entry.value });
+  }
+  return samples;
 }
 
 function parseHistory(value: unknown): string | number | null {
@@ -66,6 +85,12 @@ function parseMonitor(value: unknown): GetMonitorsMonitor | null {
   }
   const history = parseHistory(value.custom_uptime_ranges);
   if (history === null) return null;
+  let responseTimes: ResponseTimeSample[] | undefined;
+  if (value.response_times !== undefined) {
+    const parsedTimes = parseResponseTimes(value.response_times);
+    if (parsedTimes === null) return null;
+    responseTimes = parsedTimes;
+  }
   const monitor: GetMonitorsMonitor = {
     friendly_name: value.friendly_name,
     url: value.url,
@@ -75,6 +100,7 @@ function parseMonitor(value: unknown): GetMonitorsMonitor | null {
   if (value.average_response_time !== undefined) {
     monitor.average_response_time = value.average_response_time as string | number;
   }
+  if (responseTimes) monitor.response_times = responseTimes;
   return monitor;
 }
 

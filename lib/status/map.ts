@@ -37,6 +37,7 @@ type RawMonitor = {
   status?: unknown;
   average_response_time?: unknown;
   custom_uptime_ranges?: unknown;
+  response_times?: unknown;
 };
 
 function utcDate(now: Date, daysAgo: number): string {
@@ -45,13 +46,22 @@ function utcDate(now: Date, daysAgo: number): string {
   return date.toISOString().slice(0, 10);
 }
 
-function parseAverage(value: unknown): number | null {
-  if (typeof value === "number" && Number.isFinite(value)) return value;
-  if (typeof value === "string" && value.trim() !== "") {
-    const parsed = Number(value);
-    return Number.isFinite(parsed) ? parsed : null;
+function newestResponseMs(samples: unknown): number | null {
+  if (!Array.isArray(samples) || samples.length === 0) return null;
+  let newestDatetime = Number.NEGATIVE_INFINITY;
+  let newestValue: number | null = null;
+  for (const sample of samples) {
+    if (typeof sample !== "object" || sample === null) continue;
+    const datetime = (sample as { datetime?: unknown }).datetime;
+    const value = (sample as { value?: unknown }).value;
+    if (typeof datetime !== "number" || !Number.isFinite(datetime)) continue;
+    if (typeof value !== "number" || !Number.isFinite(value) || value < 0) continue;
+    if (datetime >= newestDatetime) {
+      newestDatetime = datetime;
+      newestValue = value;
+    }
   }
-  return null;
+  return newestValue;
 }
 
 function parseDays(ranges: unknown, now: Date): StatusDay[] {
@@ -96,7 +106,7 @@ export function mapUptimeRobotToPage(payload: unknown, options: MapOptions): Sta
     return {
       name: spec.name,
       state,
-      averageResponseMs: raw ? parseAverage(raw.average_response_time) : null,
+      averageResponseMs: raw ? newestResponseMs(raw.response_times) : null,
       days,
     };
   });
