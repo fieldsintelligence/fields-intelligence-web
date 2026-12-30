@@ -5,6 +5,8 @@
 // numbers with 3 decimals. The published JSON example does not include them,
 // so both a number and a 3-decimal string are accepted.
 // response_times entries are { datetime: number, value: number >= 0 }.
+// logs entries are { type, datetime, duration? }. Extra log fields such as
+// reason are kept when present. Log datetime values are real UTC.
 // Unused monitor fields, including a null sub_type, are ignored.
 
 import { HISTORY_DAYS, STATUS_MONITORS } from "./monitors";
@@ -24,6 +26,13 @@ export type ResponseTimeSample = {
   value: number;
 };
 
+export type MonitorLog = {
+  type: number;
+  datetime: number;
+  duration?: number;
+  reason?: unknown;
+};
+
 export type GetMonitorsMonitor = {
   friendly_name: string;
   url: string;
@@ -32,6 +41,7 @@ export type GetMonitorsMonitor = {
   average_response_time?: string | number;
   custom_uptime_ranges: string | number;
   response_times?: ResponseTimeSample[];
+  logs?: MonitorLog[];
 };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -61,6 +71,24 @@ function parseResponseTimes(value: unknown): ResponseTimeSample[] | null {
     samples.push({ datetime: entry.datetime, value: entry.value });
   }
   return samples;
+}
+
+function parseLogs(value: unknown): MonitorLog[] | null {
+  if (!Array.isArray(value)) return null;
+  const logs: MonitorLog[] = [];
+  for (const entry of value) {
+    if (!isRecord(entry)) continue;
+    if (typeof entry.type !== "number" || !Number.isFinite(entry.type)) continue;
+    if (typeof entry.datetime !== "number" || !Number.isFinite(entry.datetime)) continue;
+    const log: MonitorLog = { type: entry.type, datetime: entry.datetime };
+    if (entry.duration !== undefined) {
+      if (typeof entry.duration !== "number" || !Number.isFinite(entry.duration) || entry.duration < 0) continue;
+      log.duration = entry.duration;
+    }
+    if (entry.reason !== undefined) log.reason = entry.reason;
+    logs.push(log);
+  }
+  return logs;
 }
 
 function parseHistory(value: unknown): string | number | null {
@@ -96,6 +124,11 @@ function parseMonitor(value: unknown): GetMonitorsMonitor | null {
     if (parsedTimes === null) return null;
     responseTimes = parsedTimes;
   }
+  let logs: MonitorLog[] | undefined;
+  if (value.logs !== undefined) {
+    const parsedLogs = parseLogs(value.logs);
+    if (parsedLogs) logs = parsedLogs;
+  }
   const monitor: GetMonitorsMonitor = {
     friendly_name: value.friendly_name,
     url: value.url,
@@ -107,6 +140,7 @@ function parseMonitor(value: unknown): GetMonitorsMonitor | null {
     monitor.average_response_time = value.average_response_time as string | number;
   }
   if (responseTimes) monitor.response_times = responseTimes;
+  if (logs) monitor.logs = logs;
   return monitor;
 }
 
