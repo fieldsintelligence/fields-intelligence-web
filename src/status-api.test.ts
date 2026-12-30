@@ -694,6 +694,131 @@ test("getMonitors asks for timezone and a recent response_times window", async (
   }
 });
 
+test("getMonitors asks for a 90-day log window large enough to rebuild daily uptime", async () => {
+  const previous = process.env.UPTIMEROBOT_API_KEY;
+  process.env.UPTIMEROBOT_API_KEY = INVENTED_UPTIMEROBOT_KEY;
+  status.resetStatusCache();
+  const original = globalThis.fetch;
+  const originalNow = Date.now;
+  const now = Date.parse("2026-12-30T22:10:00.000Z");
+  Date.now = () => now;
+  let bodyText = "";
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (url.includes("uptimerobot.com")) {
+      bodyText = String(init?.body ?? "");
+      return jsonResponse(uptimeRobotFixture);
+    }
+    return jsonResponse({ status: "up" });
+  }) as typeof fetch;
+  try {
+    const { status: code } = await getStatus();
+    assert.equal(code, 200);
+    const params = new URLSearchParams(bodyText);
+    assert.equal(params.get("logs"), "1", "getMonitors did not request logs=1");
+    const limit = Number(params.get("logs_limit"));
+    assert.equal(Number.isFinite(limit) && limit >= 100, true, "logs_limit is missing or below 100");
+    const start = Number(params.get("logs_start_date"));
+    const end = Number(params.get("logs_end_date"));
+    assert.equal(Number.isFinite(start) && Number.isFinite(end), true, "missing logs date window");
+    assert.equal(end >= now / 1000 - 120, true, "logs window does not reach now");
+    assert.equal(start <= now / 1000 - 89 * 86400, true, "logs window is shorter than 90 days");
+  } finally {
+    globalThis.fetch = original;
+    Date.now = originalNow;
+    if (previous === undefined) delete process.env.UPTIMEROBOT_API_KEY;
+    else process.env.UPTIMEROBOT_API_KEY = previous;
+    status.resetStatusCache();
+  }
+});
+
+test("the schema keeps monitor logs so daily uptime can be rebuilt", () => {
+  const parsed = schema.parseGetMonitorsResponse({
+    stat: "ok",
+    timezone: -600,
+    monitors: [
+      {
+        friendly_name: "fields-aux",
+        url: "https://ai.fieldsintelligence.com/status/fields-aux",
+        status: 9,
+        create_datetime: 1798551283,
+        custom_uptime_ranges: Array.from({ length: 90 }, () => "0.000").join("-"),
+        logs: [
+          {
+            type: 1,
+            datetime: 1798668187,
+            duration: 0,
+            reason: { code: "503", detail: "503 Service Unavailable" },
+          },
+        ],
+      },
+    ],
+  });
+  assert.ok(parsed, "payload with logs was rejected");
+  assert.deepEqual(parsed.monitors[0]?.logs, [
+    {
+      type: 1,
+      datetime: 1798668187,
+      duration: 0,
+      reason: { code: "503", detail: "503 Service Unavailable" },
+    },
+  ]);
+});
+
+test("live /api/status rebuilds fields-aux history from logs when ratios are all zero", async () => {
+  const previous = process.env.UPTIMEROBOT_API_KEY;
+  process.env.UPTIMEROBOT_API_KEY = INVENTED_UPTIMEROBOT_KEY;
+  status.resetStatusCache();
+  const original = globalThis.fetch;
+  const originalNow = Date.now;
+  const now = Date.parse("2026-12-30T22:10:00.000Z");
+  Date.now = () => now;
+  const payload = structuredClone(uptimeRobotFixture) as {
+    timezone: number;
+    monitors: Array<{
+      friendly_name: string;
+      status: number;
+      create_datetime: number;
+      custom_uptime_ranges: string;
+      logs?: unknown;
+    }>;
+  };
+  payload.timezone = -600;
+  const aux = payload.monitors.find((monitor) => monitor.friendly_name === "fields-aux");
+  assert.ok(aux, "fixture is missing fields-aux");
+  aux.status = 9;
+  aux.create_datetime = 1798551283;
+  aux.custom_uptime_ranges = Array.from({ length: 90 }, () => "0.000").join("-");
+  aux.logs = [{ type: 1, datetime: 1798668187, duration: 0 }];
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.includes("uptimerobot.com")) return jsonResponse(payload);
+    return jsonResponse({ status: "up" });
+  }) as typeof fetch;
+  try {
+    const { status: code, json } = await getStatus();
+    assert.equal(code, 200);
+    const monitors = json.monitors as { name: string; state: string; days: { date: string; uptime: number | null }[] }[];
+    const mapped = monitors.find((monitor) => monitor.name === "fields-aux");
+    assert.equal(mapped?.state, "down");
+    const days = mapped?.days ?? [];
+    assert.equal(days.find((day) => day.date === "2026-12-28")?.uptime, null);
+    assert.equal(days.find((day) => day.date === "2026-12-29")?.uptime, 100);
+    const today = days.find((day) => day.date === "2026-12-30")?.uptime ?? null;
+    const expected = 100 * (1 - (now / 1000 - 1798668187) / (now / 1000 - Date.parse("2026-12-30T00:00:00.000Z") / 1000));
+    assert.equal(typeof today, "number");
+    assert.ok(Math.abs((today as number) - expected) < 0.01, `today ${today} != ${expected}`);
+    assert.notEqual(today, 0);
+    assert.equal((today ?? 0) >= 95, true);
+  } finally {
+    globalThis.fetch = original;
+    Date.now = originalNow;
+    if (previous === undefined) delete process.env.UPTIMEROBOT_API_KEY;
+    else process.env.UPTIMEROBOT_API_KEY = previous;
+    status.resetStatusCache();
+  }
+});
+
 test("live mapping marks the unloaded GB300 model as standby", async () => {
   const previous = process.env.UPTIMEROBOT_API_KEY;
   process.env.UPTIMEROBOT_API_KEY = INVENTED_UPTIMEROBOT_KEY;

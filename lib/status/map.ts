@@ -39,6 +39,15 @@ type RawMonitor = {
   average_response_time?: unknown;
   custom_uptime_ranges?: unknown;
   response_times?: unknown;
+  logs?: unknown;
+};
+
+type TimeInterval = { start: number; end: number };
+
+type ParsedLog = {
+  type: number;
+  datetime: number;
+  duration: number | null;
 };
 
 // IANA offsets run from UTC-12 to UTC+14. Used only when timezone is missing.
@@ -94,6 +103,149 @@ function newestResponseMs(samples: unknown): number | null {
   return newestValue;
 }
 
+function parseLogs(value: unknown): ParsedLog[] | null {
+  if (!Array.isArray(value)) return null;
+  const logs: ParsedLog[] = [];
+  for (const entry of value) {
+    if (typeof entry !== "object" || entry === null) continue;
+    const type = (entry as { type?: unknown }).type;
+    const datetime = (entry as { datetime?: unknown }).datetime;
+    const duration = (entry as { duration?: unknown }).duration;
+    if (typeof type !== "number" || !Number.isFinite(type)) continue;
+    if (typeof datetime !== "number" || !Number.isFinite(datetime)) continue;
+    logs.push({
+      type,
+      datetime,
+      duration: typeof duration === "number" && Number.isFinite(duration) ? duration : null,
+    });
+  }
+  logs.sort((left, right) => left.datetime - right.datetime);
+  return logs;
+}
+
+function intervalEnd(log: ParsedLog, nextDatetime: number | null, nowSeconds: number): number {
+  if (log.duration !== null && log.duration > 0) return log.datetime + log.duration;
+  // duration 0 or missing: close at the next event, or treat the latest event as ongoing.
+  if (nextDatetime !== null) return nextDatetime;
+  return nowSeconds;
+}
+
+function mergeIntervals(intervals: TimeInterval[]): TimeInterval[] {
+  const sorted = intervals
+    .filter((interval) => interval.end > interval.start)
+    .sort((left, right) => left.start - right.start);
+  const merged: TimeInterval[] = [];
+  for (const interval of sorted) {
+    const last = merged[merged.length - 1];
+    if (!last || interval.start > last.end) merged.push({ start: interval.start, end: interval.end });
+    else last.end = Math.max(last.end, interval.end);
+  }
+  return merged;
+}
+
+function overlapSeconds(start: number, end: number, windowStart: number, windowEnd: number): number {
+  const overlapStart = Math.max(start, windowStart);
+  const overlapEnd = Math.min(end, windowEnd);
+  return overlapEnd > overlapStart ? overlapEnd - overlapStart : 0;
+}
+
+function intervalsOverlapSeconds(intervals: TimeInterval[], windowStart: number, windowEnd: number): number {
+  let total = 0;
+  for (const interval of intervals) {
+    total += overlapSeconds(interval.start, interval.end, windowStart, windowEnd);
+  }
+  return total;
+}
+
+function clipIntervals(intervals: TimeInterval[], windowStart: number, windowEnd: number): TimeInterval[] {
+  const clipped: TimeInterval[] = [];
+  for (const interval of intervals) {
+    const start = Math.max(interval.start, windowStart);
+    const end = Math.min(interval.end, windowEnd);
+    if (end > start) clipped.push({ start, end });
+  }
+  return clipped;
+}
+
+function subtractIntervals(base: TimeInterval[], cut: TimeInterval[]): TimeInterval[] {
+  let remaining = base;
+  for (const slice of cut) {
+    const next: TimeInterval[] = [];
+    for (const interval of remaining) {
+      if (slice.end <= interval.start || slice.start >= interval.end) {
+        next.push(interval);
+        continue;
+      }
+      if (slice.start > interval.start) next.push({ start: interval.start, end: slice.start });
+      if (slice.end < interval.end) next.push({ start: slice.end, end: interval.end });
+    }
+    remaining = next;
+  }
+  return remaining;
+}
+
+function logIntervals(logs: ParsedLog[], type: number, nowSeconds: number): TimeInterval[] {
+  const intervals: TimeInterval[] = [];
+  for (let index = 0; index < logs.length; index += 1) {
+    const log = logs[index];
+    if (!log || log.type !== type) continue;
+    const next = logs[index + 1]?.datetime ?? null;
+    intervals.push({ start: log.datetime, end: intervalEnd(log, next, nowSeconds) });
+  }
+  return mergeIntervals(intervals);
+}
+
+function roundUptime(value: number): number {
+  return Math.round(value * 1000) / 1000;
+}
+
+// Log datetime values are real UTC, the same as response_times. They are not
+// packed in the account timezone the way create_datetime is.
+// Returns null when logs are absent so the caller can fall back to ratios.
+export function dailyUptimeFromLogs(
+  logs: unknown,
+  now: Date,
+  createdUtc: number | null,
+): StatusDay[] | null {
+  const parsed = parseLogs(logs);
+  if (!parsed) return null;
+  const nowSeconds = now.getTime() / 1000;
+  const down = logIntervals(parsed, 1, nowSeconds);
+  const paused = logIntervals(parsed, 99, nowSeconds);
+  const days: StatusDay[] = [];
+  for (let daysAgo = HISTORY_DAYS - 1; daysAgo >= 0; daysAgo -= 1) {
+    const date = utcDate(now, daysAgo);
+    const dayStart = Date.parse(`${date}T00:00:00.000Z`) / 1000;
+    const dayEnd = dayStart + 86400;
+    if (createdUtc !== null && dayEndUtc(date) < createdUtc) {
+      days.push({ date, uptime: null });
+      continue;
+    }
+    const observedStart = createdUtc !== null ? Math.max(dayStart, createdUtc) : dayStart;
+    const observedEnd = Math.min(dayEnd, nowSeconds);
+    if (observedEnd <= observedStart) {
+      days.push({ date, uptime: null });
+      continue;
+    }
+    const pausedSeconds = intervalsOverlapSeconds(paused, observedStart, observedEnd);
+    const observed = observedEnd - observedStart - pausedSeconds;
+    if (observed <= 0) {
+      days.push({ date, uptime: null });
+      continue;
+    }
+    const downInWindow = clipIntervals(down, observedStart, observedEnd);
+    const pausedInWindow = clipIntervals(paused, observedStart, observedEnd);
+    const downSeconds = intervalsOverlapSeconds(
+      subtractIntervals(downInWindow, pausedInWindow),
+      observedStart,
+      observedEnd,
+    );
+    const uptime = roundUptime(100 * (1 - Math.min(downSeconds, observed) / observed));
+    days.push({ date, uptime: Math.min(100, Math.max(0, uptime)) });
+  }
+  return days;
+}
+
 function parseDays(ranges: unknown, now: Date, createdUtc: number | null): StatusDay[] {
   const text = typeof ranges === "number" && Number.isFinite(ranges) ? String(ranges) : ranges;
   const parts =
@@ -136,8 +288,15 @@ export function mapUptimeRobotToPage(payload: unknown, options: MapOptions): Sta
     const health = options.health[spec.url]?.status;
     if (spec.standbyCapable && state === "up" && health === "standby") state = "standby";
     const createdUtc = raw ? creationCutoff(raw.create_datetime, timezone) : null;
+    // WORKAROUND(uptimerobot-ratio-bug): v2 custom_uptime_ranges and
+    // all_time_uptime_ratio return 0.000 for every range, including ranges
+    // before create_datetime, while a monitor is currently down. Observed
+    // 2026-12-30 on fields-aux. Vendor ticket: TBD (filed 2026-12-30).
+    // When the vendor patches this, remove dailyUptimeFromLogs and the logs
+    // request, and map daily bars from custom_uptime_ranges again.
+    const fromLogs = raw ? dailyUptimeFromLogs(raw.logs, options.now, createdUtc) : null;
     const days = raw
-      ? parseDays(raw.custom_uptime_ranges, options.now, createdUtc)
+      ? (fromLogs ?? parseDays(raw.custom_uptime_ranges, options.now, createdUtc))
       : parseDays("", options.now, null);
     return {
       name: spec.name,

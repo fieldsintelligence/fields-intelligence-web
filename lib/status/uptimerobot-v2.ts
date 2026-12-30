@@ -15,6 +15,9 @@ export const uptimeRobotV2Source: StatusSource = {
     // A 48 h window stays inside the 7-day API cap and still covers "now"
     // if start/end inherit the account timezone (docs) by up to ±14 h.
     const start = end - 48 * 3600;
+    // Daily bars are rebuilt from state-change logs. 200 events covers 90 days
+    // unless a monitor flaps far more than the 5-minute check interval.
+    const logsStart = end - 90 * 86400;
     const body = new URLSearchParams({
       api_key: apiKey,
       format: "json",
@@ -24,6 +27,10 @@ export const uptimeRobotV2Source: StatusSource = {
       response_times_start_date: String(start),
       response_times_end_date: String(end),
       custom_uptime_ranges: dailyUptimeRanges(now),
+      logs: "1",
+      logs_limit: "200",
+      logs_start_date: String(logsStart),
+      logs_end_date: String(end),
     });
     const response = await fetch(UPTIMEROBOT_GET_MONITORS, {
       method: "POST",

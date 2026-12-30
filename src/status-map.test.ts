@@ -396,6 +396,193 @@ test("an empty custom_uptime_ranges gap stays no data after the monitor exists",
   assert.equal(days.find((day) => day.date === "2026-12-29")?.uptime, 100);
 });
 
+const AUX_NOW = new Date("2026-12-30T22:10:00.000Z");
+// Live fields-aux reading: raw create_datetime 1798551283, timezone -600.
+// True creation is 2026-12-29 23:34:43 UTC after the existing tz correction.
+const AUX_CREATE_RAW = 1798551283;
+// Log datetimes are real UTC, matching response_times. 1798668187 is
+// 2026-12-30 22:03:07 UTC with no timezone shift.
+const AUX_DOWN_AT = 1798668187;
+const ZERO_RANGES_90 = Array.from({ length: 90 }, () => "0.000").join("-");
+const FULL_DAY_SECONDS = 86400;
+
+function unixUtc(iso: string): number {
+  return Date.parse(iso) / 1000;
+}
+
+function auxMonitorPayload(input: {
+  logs?: unknown;
+  ranges?: string;
+  status?: number;
+  create_datetime?: number;
+  timezone?: number;
+}) {
+  const monitor: Record<string, unknown> = {
+    friendly_name: "fields-aux",
+    url: "https://ai.fieldsintelligence.com/status/fields-aux",
+    status: input.status ?? 9,
+    create_datetime: input.create_datetime ?? AUX_CREATE_RAW,
+    custom_uptime_ranges: input.ranges ?? ZERO_RANGES_90,
+    response_times: [{ datetime: AUX_DOWN_AT, value: 70 }],
+  };
+  if (input.logs !== undefined) monitor.logs = input.logs;
+  return {
+    stat: "ok" as const,
+    timezone: input.timezone ?? -600,
+    monitors: [monitor],
+  };
+}
+
+function auxDays(payload: unknown, now = AUX_NOW): Day[] {
+  const page = mapUptimeRobotToPage(payload, {
+    now,
+    health: {},
+    stale: false,
+    source: "uptimerobot",
+  }) as Page;
+  const aux = page.monitors.find((monitor) => monitor.name === "fields-aux");
+  assert.ok(aux, "fields-aux missing from mapped page");
+  return aux.days;
+}
+
+function dayUptime(days: Day[], date: string): number | null {
+  const day = days.find((entry) => entry.date === date);
+  assert.ok(day, `missing day ${date}`);
+  return day.uptime;
+}
+
+function assertClose(actual: number | null, expected: number, label: string): void {
+  assert.equal(typeof actual, "number", `${label} is not a number`);
+  assert.ok(Math.abs((actual as number) - expected) < 0.01, `${label} ${actual} != ${expected}`);
+}
+
+test("fields-aux log history is not painted red for days the monitor was up", () => {
+  const nowSeconds = AUX_NOW.getTime() / 1000;
+  const dayStart = unixUtc("2026-12-30T00:00:00.000Z");
+  const expectedToday = 100 * (1 - (nowSeconds - AUX_DOWN_AT) / (nowSeconds - dayStart));
+  const page = mapUptimeRobotToPage(
+    auxMonitorPayload({
+      logs: [
+        {
+          type: 1,
+          datetime: AUX_DOWN_AT,
+          duration: 0,
+          reason: { code: "503", detail: "503 Service Unavailable" },
+        },
+      ],
+    }),
+    { now: AUX_NOW, health: {}, stale: false, source: "uptimerobot" },
+  ) as Page;
+  const aux = page.monitors.find((monitor) => monitor.name === "fields-aux");
+  assert.equal(aux?.state, "down");
+  const days = aux?.days ?? [];
+  assert.equal(dayUptime(days, "2026-12-28"), null, "12-28 is before the monitor existed");
+  assert.equal(dayUptime(days, "2026-12-29"), 100, "12-29 was up after creation");
+  const today = dayUptime(days, "2026-12-30");
+  assertClose(today, expectedToday, "12-30 ongoing outage");
+  assert.notEqual(today, 0);
+  assert.equal((today ?? 0) >= 95, true, "12-30 must not be a red bar");
+  assert.equal(days.filter((day) => day.date < "2026-12-29").every((day) => day.uptime === null), true);
+});
+
+test("a resolved one-hour outage lowers only that UTC day to about 95.83", () => {
+  const created = unixUtc("2026-12-01T00:00:00.000Z");
+  const downAt = unixUtc("2026-12-20T10:00:00.000Z");
+  const days = auxDays(
+    auxMonitorPayload({
+      status: 2,
+      create_datetime: created,
+      timezone: 0,
+      ranges: FULL_UP_90,
+      logs: [
+        { type: 1, datetime: downAt, duration: 3600 },
+        { type: 2, datetime: downAt + 3600, duration: 0 },
+      ],
+    }),
+  );
+  assertClose(dayUptime(days, "2026-12-20"), 100 * (1 - 3600 / FULL_DAY_SECONDS), "outage day");
+  assert.equal(dayUptime(days, "2026-12-19"), 100);
+  assert.equal(dayUptime(days, "2026-12-21"), 100);
+  assert.equal(dayUptime(days, "2026-12-30"), 100);
+});
+
+test("an outage spanning midnight splits downtime across both UTC days", () => {
+  const created = unixUtc("2026-12-01T00:00:00.000Z");
+  const downAt = unixUtc("2026-12-20T23:00:00.000Z");
+  const days = auxDays(
+    auxMonitorPayload({
+      status: 2,
+      create_datetime: created,
+      timezone: 0,
+      ranges: FULL_UP_90,
+      logs: [
+        { type: 1, datetime: downAt, duration: 7200 },
+        { type: 2, datetime: downAt + 7200, duration: 0 },
+      ],
+    }),
+  );
+  const expected = 100 * (1 - 3600 / FULL_DAY_SECONDS);
+  assertClose(dayUptime(days, "2026-12-20"), expected, "first side of midnight");
+  assertClose(dayUptime(days, "2026-12-21"), expected, "second side of midnight");
+  assert.equal(dayUptime(days, "2026-12-19"), 100);
+  assert.equal(dayUptime(days, "2026-12-22"), 100);
+});
+
+test("a payload with no logs field still uses custom_uptime_ranges", () => {
+  const ranges = Array.from({ length: 90 }, (_, index) => (index === 89 ? "94.200" : "100.000")).join("-");
+  const days = auxDays(
+    auxMonitorPayload({
+      status: 2,
+      create_datetime: unixUtc("2026-12-01T00:00:00.000Z"),
+      timezone: 0,
+      ranges,
+    }),
+  );
+  assert.equal(dayUptime(days, "2026-12-30"), 94.2);
+  assert.equal(dayUptime(days, "2026-12-29"), 100);
+});
+
+test("paused log time is excluded from the observed window", () => {
+  const created = unixUtc("2026-12-01T00:00:00.000Z");
+  const pauseAt = unixUtc("2026-12-20T00:00:00.000Z");
+  const downAt = unixUtc("2026-12-20T12:00:00.000Z");
+  const days = auxDays(
+    auxMonitorPayload({
+      status: 2,
+      create_datetime: created,
+      timezone: 0,
+      ranges: FULL_UP_90,
+      logs: [
+        { type: 99, datetime: pauseAt, duration: 12 * 3600 },
+        { type: 98, datetime: pauseAt + 12 * 3600, duration: 0 },
+        { type: 1, datetime: downAt, duration: 3600 },
+        { type: 2, datetime: downAt + 3600, duration: 0 },
+      ],
+    }),
+  );
+  // 12 h paused, 1 h down, 11 h up => 11/12 observed = 91.666...
+  assertClose(dayUptime(days, "2026-12-20"), 100 * (11 / 12), "paused day");
+  assert.equal(dayUptime(days, "2026-12-19"), 100);
+});
+
+test("a down log with duration 0 ends at the next log when a later event exists", () => {
+  const created = unixUtc("2026-12-01T00:00:00.000Z");
+  const downAt = unixUtc("2026-12-20T10:00:00.000Z");
+  const days = auxDays(
+    auxMonitorPayload({
+      status: 2,
+      create_datetime: created,
+      timezone: 0,
+      ranges: FULL_UP_90,
+      logs: [
+        { type: 1, datetime: downAt, duration: 0 },
+        { type: 2, datetime: downAt + 3600, duration: 0 },
+      ],
+    }),
+  );
+  assertClose(dayUptime(days, "2026-12-20"), 100 * (1 - 3600 / FULL_DAY_SECONDS), "duration 0 closed by next log");
+});
+
 test("latency uses the newest sample even when older creation-window samples are present", () => {
   const page = mapUptimeRobotToPage(
     monitorPayload({
