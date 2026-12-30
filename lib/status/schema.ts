@@ -110,6 +110,15 @@ function parseMonitor(value: unknown): GetMonitorsMonitor | null {
   return monitor;
 }
 
+function parseTimezoneMinutes(value: unknown): number | undefined {
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  if (typeof value === "string" && value.trim() !== "") {
+    const parsed = Number(value);
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  return undefined;
+}
+
 function parsePagination(value: unknown): GetMonitorsResponse["pagination"] {
   if (!isRecord(value)) return undefined;
   if (
@@ -134,9 +143,8 @@ export function parseGetMonitorsResponse(value: unknown): GetMonitorsResponse | 
     monitors.push(monitor);
   }
   const parsed: GetMonitorsResponse = { stat: "ok", monitors };
-  if (typeof value.timezone === "number" && Number.isFinite(value.timezone)) {
-    parsed.timezone = value.timezone;
-  }
+  const timezone = parseTimezoneMinutes(value.timezone);
+  if (timezone !== undefined) parsed.timezone = timezone;
   const pagination = parsePagination(value.pagination);
   if (pagination) parsed.pagination = pagination;
   return parsed;

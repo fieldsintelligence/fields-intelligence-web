@@ -46,7 +46,12 @@ const MAX_AHEAD_SECONDS = 14 * 3600;
 
 function timezoneMinutes(payload: unknown): number | null {
   const value = (payload as { timezone?: unknown })?.timezone;
-  return typeof value === "number" && Number.isFinite(value) ? value : null;
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  if (typeof value === "string" && value.trim() !== "") {
+    const parsed = Number(value);
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  return null;
 }
 
 // v2 packs some epochs in the account zone. Live measurement: timezone -600

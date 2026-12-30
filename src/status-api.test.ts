@@ -626,6 +626,36 @@ test("the schema keeps timezone and create_datetime for no-data mapping", () => 
   assert.equal(parsed.monitors[0]?.create_datetime, 1798515282);
 });
 
+test("a string timezone offset still marks the day before creation as no data", async () => {
+  const { mapUptimeRobotToPage } = await importRepo("lib/status/map.ts");
+  // Live account reading: raw create_datetime 1798551282, timezone -600.
+  // True creation is 2026-12-29 23:34:42 UTC, so 2026-12-28 must be no data.
+  const parsed = schema.parseGetMonitorsResponse({
+    stat: "ok",
+    timezone: "-600",
+    monitors: [
+      {
+        friendly_name: "Public site",
+        url: "https://fieldsintelligence.com/",
+        status: 2,
+        create_datetime: 1798551282,
+        custom_uptime_ranges: Array.from({ length: 90 }, () => "100.000").join("-"),
+      },
+    ],
+  });
+  assert.ok(parsed, "payload with a string timezone was rejected");
+  assert.equal(parsed.timezone, -600, "string timezone -600 was dropped");
+  const page = mapUptimeRobotToPage(parsed, {
+    now: new Date("2026-12-30T01:06:00.000Z"),
+    health: {},
+    stale: false,
+    source: "uptimerobot",
+  }) as { monitors: { name: string; days: { date: string; uptime: number | null }[] }[] };
+  const days = page.monitors.find((monitor) => monitor.name === "Public site")?.days ?? [];
+  assert.equal(days.find((day) => day.date === "2026-12-28")?.uptime, null);
+  assert.equal(days.find((day) => day.date === "2026-12-29")?.uptime, 100);
+});
+
 test("getMonitors asks for timezone and a recent response_times window", async () => {
   const previous = process.env.UPTIMEROBOT_API_KEY;
   process.env.UPTIMEROBOT_API_KEY = INVENTED_UPTIMEROBOT_KEY;

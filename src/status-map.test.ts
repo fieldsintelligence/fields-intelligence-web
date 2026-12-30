@@ -361,6 +361,16 @@ test("offset normalization handles negative, positive, and zero offsets", () => 
   );
 });
 
+test("a string timezone offset is normalized the same way as a numeric offset", () => {
+  const raw = rawFromUtc(Date.parse("2026-12-29T23:34:42.000Z") / 1000, -600);
+  const days = publicSiteDays({
+    ...monitorPayload({ create_datetime: raw, timezone: -600 }),
+    timezone: "-600",
+  });
+  assert.equal(days.find((day) => day.date === "2026-12-28")?.uptime, null);
+  assert.equal(days.find((day) => day.date === "2026-12-29")?.uptime, 100);
+});
+
 test("when timezone is missing, a day is no data only if it ends before the earliest plausible creation", () => {
   const raw = CREATION_UTC;
   const days = publicSiteDays(monitorPayload({ create_datetime: raw }));
