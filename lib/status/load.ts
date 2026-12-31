@@ -104,7 +104,10 @@ function withUnknownHealth(page: StatusPageModel, failedUrls: Set<string>): Stat
   };
 }
 
-async function pageFromUptimeRobot(payload: unknown, now: Date): Promise<StatusPageModel> {
+async function pageFromUptimeRobot(
+  payload: unknown,
+  now: Date,
+): Promise<{ page: StatusPageModel; fetchFailed: boolean }> {
   const { health, failedUrls } = await fetchHealth();
   const mapped = mapUptimeRobotToPage(payload, {
     now,
@@ -113,7 +116,7 @@ async function pageFromUptimeRobot(payload: unknown, now: Date): Promise<StatusP
     stale: false,
     source: "uptimerobot",
   });
-  return withUnknownHealth(mapped, failedUrls);
+  return { page: withUnknownHealth(mapped, failedUrls), fetchFailed: failedUrls.size > 0 };
 }
 
 function serveStale(shared: SharedStatus, page: StatusPageModel, ttlMs: number): StatusPageModel {
@@ -146,7 +149,7 @@ async function loadFresh(): Promise<StatusPageModel> {
   }
 
   if (shared.urCache && shared.urCache.expiresAt > Date.now()) {
-    const page = await pageFromUptimeRobot(shared.urCache.payload, now);
+    const { page } = await pageFromUptimeRobot(shared.urCache.payload, now);
     if (!page.stale) {
       shared.cache = { expiresAt: shared.urCache.expiresAt, payload: page };
       shared.lastGood = page;
@@ -162,14 +165,14 @@ async function loadFresh(): Promise<StatusPageModel> {
     const payload = await source.readMonitors(apiKey, now);
     shared.urCache = { expiresAt: Date.now() + STATUS_CACHE_MS, payload };
     shared.failureUntil = 0;
-    const page = await pageFromUptimeRobot(payload, now);
+    const { page, fetchFailed } = await pageFromUptimeRobot(payload, now);
     if (!page.stale) {
       shared.cache = { expiresAt: shared.urCache.expiresAt, payload: page };
       shared.lastGood = page;
     } else if (!shared.lastGood) {
       shared.lastGood = page;
     }
-    await writeStatusSnapshot(page.stale ? { ...page, stale: false } : page);
+    if (!fetchFailed) await writeStatusSnapshot(page);
     return page;
   } catch {
     return staleOrUnavailable(shared, STATUS_CACHE_MS);
