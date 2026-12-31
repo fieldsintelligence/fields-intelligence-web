@@ -2,6 +2,7 @@
 
 import { useEffect, useState, useSyncExternalStore } from "react";
 import type { StatusDay, StatusMonitor, StatusPageModel } from "@/lib/status/map";
+import { statusDataAgeIsStale } from "@/lib/status/stale";
 import { truncateUptimePercent } from "@/lib/status/uptime";
 
 const HISTORY_LINE_1 =
@@ -142,27 +143,58 @@ function DayBars({ days }: { days: StatusDay[] }) {
   );
 }
 
-export function StatusBoard({ initial }: { initial: StatusPageModel }) {
+function clientModelIsStale(model: StatusPageModel, nowMs: number): boolean {
+  return model.stale || statusDataAgeIsStale(model.monitors, model.checkedAt, nowMs);
+}
+
+export function StatusBoard({ initial }: { initial: StatusPageModel | null }) {
   const [model, setModel] = useState(initial);
+  const [nowMs, setNowMs] = useState<number | null>(null);
 
   useEffect(() => {
     let cancelled = false;
     async function refresh() {
       try {
-        const response = await fetch("/api/status", { cache: "no-store" });
+        const response = await fetch("/api/status");
         if (!response.ok) return;
         const next = (await response.json()) as StatusPageModel;
-        if (!cancelled && Array.isArray(next.monitors)) setModel(next);
+        if (!cancelled && Array.isArray(next.monitors)) {
+          setModel(next);
+          setNowMs(Date.now());
+        }
       } catch {
         // Keep the last rendered status if a refresh fails.
       }
     }
-    const timer = window.setInterval(refresh, 60_000);
+    setNowMs(Date.now());
+    void refresh();
+    const timer = window.setInterval(() => {
+      setNowMs(Date.now());
+      void refresh();
+    }, 60_000);
     return () => {
       cancelled = true;
       window.clearInterval(timer);
     };
   }, []);
+
+  if (!model) {
+    return (
+      <div className="border-b border-line bg-chalk">
+        <div className="mx-auto max-w-6xl px-5 py-16 sm:px-8 sm:py-20">
+          <p className="text-sm font-medium text-navy">Status</p>
+          <h1 className="mt-2 font-serif text-4xl font-normal tracking-tight text-navy">
+            Service status
+          </h1>
+          <p className="mt-5 max-w-3xl text-base leading-relaxed text-navy" role="status">
+            Status is temporarily unavailable.
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  const stale = nowMs === null ? model.stale : clientModelIsStale(model, nowMs);
 
   return (
     <div className="border-b border-line bg-chalk">
@@ -181,7 +213,7 @@ export function StatusBoard({ initial }: { initial: StatusPageModel }) {
             Preview data. This is invented fixture status, not a live reading.
           </p>
         ) : null}
-        {model.stale ? (
+        {stale ? (
           <p className="mt-4 rounded-lg border border-line bg-cream px-4 py-3 text-sm text-navy" role="status">
             The latest check did not complete. Some readings may be out of date.
           </p>

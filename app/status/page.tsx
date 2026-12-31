@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { StatusBoard } from "@/components/StatusBoard";
-import { loadStatus } from "@/lib/status/load";
+import { loadStatusFromSharedCache } from "@/lib/status/load";
 import type { StatusPageModel } from "@/lib/status/map";
 
 export const dynamic = "force-dynamic";
@@ -17,7 +17,7 @@ export const metadata: Metadata = {
 
 async function readStatus(): Promise<StatusPageModel | null> {
   try {
-    return await loadStatus();
+    return await loadStatusFromSharedCache();
   } catch {
     return null;
   }
@@ -26,19 +26,7 @@ async function readStatus(): Promise<StatusPageModel | null> {
 export default async function StatusPage() {
   const initial = await readStatus();
   if (!initial) {
-    return (
-      <div className="border-b border-line bg-chalk">
-        <div className="mx-auto max-w-6xl px-5 py-16 sm:px-8 sm:py-20">
-          <p className="text-sm font-medium text-navy">Status</p>
-          <h1 className="mt-2 font-serif text-4xl font-normal tracking-tight text-navy">
-            Service status
-          </h1>
-          <p className="mt-5 max-w-3xl text-base leading-relaxed text-navy" role="status">
-            Status is temporarily unavailable.
-          </p>
-        </div>
-      </div>
-    );
+    return <StatusBoard initial={null} />;
   }
   return <StatusBoard initial={initial} />;
 }

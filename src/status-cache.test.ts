@@ -457,19 +457,12 @@ test(
     const child: ChildProcess = spawn("npx", ["next", "start", "-p", String(port), "-H", "127.0.0.1"], {
       cwd: ROOT,
       env: { ...process.env, VERCEL_ENV: "preview", UPTIMEROBOT_API_KEY: "", UPTIMEROBOT_PREVIEW_API_KEY: "" },
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-    let output = "";
-    child.stdout?.on("data", (chunk) => {
-      output += String(chunk);
-    });
-    child.stderr?.on("data", (chunk) => {
-      output += String(chunk);
+      stdio: "ignore",
     });
     try {
       await waitForHttp(`http://127.0.0.1:${port}/api/status`, 30_000);
       const response = await fetch(`http://127.0.0.1:${port}/api/status`);
-      assert.equal(response.status, 200, `built /api/status failed: ${output}`);
+      assert.equal(response.status, 200, "built /api/status failed");
       assert.equal(response.headers.get("set-cookie"), null, "built /api/status set a cookie");
       const vary = response.headers.get("vary") ?? "";
       assert.equal(/cookie|authorization/i.test(vary), false, `built /api/status varies on cookies or auth: ${vary}`);
@@ -485,6 +478,16 @@ test(
       );
     } finally {
       child.kill("SIGTERM");
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(() => {
+          child.kill("SIGKILL");
+          resolve();
+        }, 2000);
+        child.once("exit", () => {
+          clearTimeout(timer);
+          resolve();
+        });
+      });
     }
   },
 );

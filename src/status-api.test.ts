@@ -23,6 +23,19 @@ if (process.env.VERCEL_ENV === undefined) process.env.VERCEL_ENV = "production";
 
 const UPSTREAM_ERROR = "UPSTREAM_SECRET_ERROR_TEXT_do_not_leak";
 
+async function flushStatusBackground(): Promise<void> {
+  if (typeof status.flushStatusBackgroundWork === "function") {
+    await status.flushStatusBackgroundWork();
+  }
+}
+
+async function clearSharedEntry(): Promise<void> {
+  const shared = await importRepo("lib/status/shared-cache.ts");
+  if (typeof shared.clearSharedStatusEntry === "function") {
+    await shared.clearSharedStatusEntry();
+  }
+}
+
 type Json = Record<string, unknown>;
 
 async function getStatus(): Promise<{ status: number; json: Json; text: string }> {
@@ -102,7 +115,11 @@ test("caches a live UptimeRobot response for 60 seconds", async () => {
     assert.equal(uptimeRobotFetches, 1, "cache hit at 59.9 s");
     now += 100;
     await getStatus();
-    assert.equal(uptimeRobotFetches, 2, "refetch at 60 s");
+    assert.equal(uptimeRobotFetches, 1, "cache hit at 60 s");
+    now += 1;
+    await getStatus();
+    await flushStatusBackground();
+    assert.equal(uptimeRobotFetches, 2, "background refresh after 60 s");
   } finally {
     globalThis.fetch = original;
     Date.now = originalNow;
@@ -137,6 +154,7 @@ test("serves the last good response with stale true and hides the upstream error
     assert.equal(fresh.json.source, "live");
     mode = "fail";
     now += 301_000;
+    await clearSharedEntry();
     const stale = await getStatus();
     assert.equal(stale.status, 200);
     assert.equal(stale.json.stale, true);
@@ -204,6 +222,7 @@ test("a malformed upstream payload is rejected safely and does not leak", async 
 
     mode = "malformed";
     now += 301_000;
+    await clearSharedEntry();
     const stale = await getStatus();
     assert.equal(stale.status, 200);
     assert.equal(stale.json.stale, true);
@@ -501,6 +520,8 @@ test("an api failure does not keep an old Down when UptimeRobot now reports up",
     assert.equal(firstMonitors.find((monitor) => monitor.name === "fields-sec")?.state, "down");
     secStatus = 2;
     now += 301_000;
+    await getStatus();
+    await flushStatusBackground();
     const second = await getStatus();
     const secondMonitors = second.json.monitors as { name: string; state: string }[];
     assert.equal(second.json.stale, false);
@@ -546,6 +567,7 @@ test("an api failure keeps the UptimeRobot reading cached for 60 seconds", async
     assert.equal(healthFetches, healthAfterFirst, "a health miss must not drop the 60 s page cache");
     now += 60_000;
     await getStatus();
+    await flushStatusBackground();
     assert.equal(uptimeRobotFetches, 2);
   } finally {
     globalThis.fetch = original;
@@ -1276,6 +1298,7 @@ test("a cold instance with a stored durable snapshot serves the board stale when
     assert.equal(fresh.json.stale, false);
     assert.equal(fresh.json.source, "live");
     coldStatusInstance();
+    await clearSharedEntry();
     mode = "fail";
     const stale = await getStatus();
     assert.equal(stale.status, 200, "cold instance with a durable snapshot returned unavailable");
@@ -1602,6 +1625,8 @@ test("stale reads do not overwrite the stored snapshot, and a saved snapshot kee
 
     nowMs += 61_000;
     healthMode = "fail";
+    await getStatus();
+    await flushStatusBackground();
     const healthMiss = await getStatus();
     assert.equal(healthMiss.status, 200);
     assert.equal(healthMiss.json.stale, false, "a health fetch failure must not mark the page stale");
@@ -1611,6 +1636,7 @@ test("stale reads do not overwrite the stored snapshot, and a saved snapshot kee
 
     nowMs += 61_000;
     vendorMode = "fail";
+    await clearSharedEntry();
     const vendorFail = await getStatus();
     assert.equal(vendorFail.status, 200);
     assert.equal(vendorFail.json.stale, true);
