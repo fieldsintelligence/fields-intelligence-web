@@ -823,6 +823,52 @@ test("hitting the logs limit with the oldest log after creation falls back to th
   assert.equal(aux.allTimeUptime, 88.8);
 });
 
+test("an empty logs array is a complete history and reports all-time uptime from logs", () => {
+  const created = unixUtc("2026-12-01T00:00:00.000Z");
+  const emptyLogs = allTimePage(
+    {
+      stat: "ok",
+      timezone: 0,
+      monitors: [
+        {
+          friendly_name: "fields-aux",
+          url: "https://ai.fieldsintelligence.com/status/fields-aux",
+          status: 2,
+          create_datetime: created,
+          custom_uptime_ranges: FULL_UP_90,
+          all_time_uptime_ratio: "99.960",
+          logs: [],
+        },
+      ],
+    },
+    AUX_NOW,
+  );
+  const empty = namedAllTime(emptyLogs, "fields-aux");
+  assert.equal(empty.allTimeUptimeSource, "logs");
+  assert.equal(empty.allTimeUptime, 100);
+
+  const missingLogs = allTimePage(
+    {
+      stat: "ok",
+      timezone: 0,
+      monitors: [
+        {
+          friendly_name: "fields-aux",
+          url: "https://ai.fieldsintelligence.com/status/fields-aux",
+          status: 2,
+          create_datetime: created,
+          custom_uptime_ranges: FULL_UP_90,
+          all_time_uptime_ratio: "99.960",
+        },
+      ],
+    },
+    AUX_NOW,
+  );
+  const missing = namedAllTime(missingLogs, "fields-aux");
+  assert.equal(missing.allTimeUptimeSource, "vendor");
+  assert.equal(missing.allTimeUptime, 99.9);
+});
+
 test("absent logs fall back to the truncated vendor all-time ratio", () => {
   const created = unixUtc("2026-12-01T00:00:00.000Z");
   const page = allTimePage(

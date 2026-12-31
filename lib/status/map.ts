@@ -269,7 +269,10 @@ function parseVendorAllTimeRatio(value: unknown): number | null {
 
 function logsCoverCreation(logs: unknown, createdUtc: number | null, logsLimit: number): boolean {
   const parsed = parseLogs(logs);
-  if (!parsed || parsed.length === 0 || createdUtc === null) return false;
+  if (!parsed || createdUtc === null) return false;
+  // An empty logs array is a complete history with zero downtime. The vendor
+  // returns that shape for monitors that have never logged an event.
+  if (parsed.length === 0) return true;
   const oldest = parsed[0]?.datetime;
   if (typeof oldest !== "number") return false;
   // A full page of newest logs whose oldest event is after creation may have
