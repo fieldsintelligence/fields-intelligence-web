@@ -1,4 +1,4 @@
-import { HISTORY_DAYS, STATUS_DATA_STALE_MS, STATUS_LOGS_LIMIT, STATUS_MONITORS } from "./monitors";
+import { HISTORY_DAYS, RESPONSE_TIMES_LIMIT, STATUS_DATA_STALE_MS, STATUS_LOGS_LIMIT, STATUS_MONITORS } from "./monitors";
 import { normalizeMonitorUrl } from "./monitor-url.mjs";
 import { truncateUptimePercent } from "./uptime";
 
@@ -116,6 +116,16 @@ function newestResponseSample(samples: unknown): { datetime: number; value: numb
 
 function newestResponseMs(samples: unknown): number | null {
   return newestResponseSample(samples)?.value ?? null;
+}
+
+// Oldest-first windowed samples drop the newest checks when the vendor hits
+// the requested limit. A full page is treated as truncated.
+function responseTimesTruncated(samples: unknown): boolean {
+  return Array.isArray(samples) && samples.length >= RESPONSE_TIMES_LIMIT;
+}
+
+function warnTruncatedResponseTimes(monitorName: string): void {
+  console.warn("status response_times reached the request limit", monitorName);
 }
 
 // Live 2026-12-31 probe: windowed response_times datetime values match real UTC
@@ -420,11 +430,15 @@ export function mapUptimeRobotToPage(payload: unknown, options: MapOptions): Sta
       allTimeUptime = null;
       allTimeUptimeSource = null;
     }
+    const truncated = raw ? responseTimesTruncated(raw.response_times) : false;
+    if (truncated) warnTruncatedResponseTimes(spec.name);
     return {
       name: spec.name,
       state,
-      averageResponseMs: raw ? newestResponseMs(raw.response_times) : null,
-      lastCheckedAt: raw ? lastCheckedAtFromSamples(raw.response_times) : null,
+      // Same truncation guard as lastCheckedAt: a full oldest-first page
+      // would otherwise report latency from a sample that is not the newest.
+      averageResponseMs: raw && !truncated ? newestResponseMs(raw.response_times) : null,
+      lastCheckedAt: raw && !truncated ? lastCheckedAtFromSamples(raw.response_times) : null,
       allTimeUptime,
       allTimeUptimeSource,
       days,

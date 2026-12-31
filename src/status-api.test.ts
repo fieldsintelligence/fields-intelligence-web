@@ -656,6 +656,43 @@ test("a string timezone offset still marks the day before creation as no data", 
   assert.equal(days.find((day) => day.date === "2026-12-29")?.uptime, 100);
 });
 
+test("getMonitors asks for a 2 hour response_times window", async () => {
+  const previous = process.env.UPTIMEROBOT_API_KEY;
+  process.env.UPTIMEROBOT_API_KEY = INVENTED_UPTIMEROBOT_KEY;
+  status.resetStatusCache();
+  const original = globalThis.fetch;
+  const originalNow = Date.now;
+  const now = Date.parse("2026-12-30T00:55:00.000Z");
+  Date.now = () => now;
+  let bodyText = "";
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (url.includes("uptimerobot.com")) {
+      bodyText = String(init?.body ?? "");
+      return jsonResponse(uptimeRobotFixture);
+    }
+    return jsonResponse({ status: "up" });
+  }) as typeof fetch;
+  try {
+    const { status: code } = await getStatus();
+    assert.equal(code, 200);
+    const params = new URLSearchParams(bodyText);
+    const start = Number(params.get("response_times_start_date"));
+    const end = Number(params.get("response_times_end_date"));
+    assert.equal(end - start, 2 * 3600, "response_times window is not 2 hours");
+    const { RESPONSE_TIMES_WINDOW_HOURS, RESPONSE_TIMES_LIMIT } = await importRepo("lib/status/monitors.ts");
+    assert.equal(RESPONSE_TIMES_WINDOW_HOURS, 2);
+    assert.equal(Number(params.get("response_times_limit")), RESPONSE_TIMES_LIMIT);
+    assert.equal(RESPONSE_TIMES_LIMIT, 600);
+  } finally {
+    globalThis.fetch = original;
+    Date.now = originalNow;
+    if (previous === undefined) delete process.env.UPTIMEROBOT_API_KEY;
+    else process.env.UPTIMEROBOT_API_KEY = previous;
+    status.resetStatusCache();
+  }
+});
+
 test("getMonitors asks for timezone and a recent response_times window", async () => {
   const previous = process.env.UPTIMEROBOT_API_KEY;
   process.env.UPTIMEROBOT_API_KEY = INVENTED_UPTIMEROBOT_KEY;
@@ -689,7 +726,7 @@ test("getMonitors asks for timezone and a recent response_times window", async (
     const windowSeconds = end - start;
     const samplesInWindow = Math.ceil(windowSeconds / 300);
     assert.equal(Number.isFinite(limit) && limit >= samplesInWindow, true, "response_times_limit must cover every 5-minute sample in the window");
-    assert.equal(limit >= 576, true, "48 h at 12 samples/hour needs at least 576, and the request uses 600");
+    assert.equal(limit >= 120, true, "2 h at 60 samples/hour needs at least 120, and the request uses 600");
     const { RESPONSE_TIMES_LIMIT, RESPONSE_TIMES_WINDOW_HOURS, CHECK_INTERVAL_SECONDS } = await importRepo("lib/status/monitors.ts");
     const windowSamples = (RESPONSE_TIMES_WINDOW_HOURS * 3600) / CHECK_INTERVAL_SECONDS;
     assert.equal(RESPONSE_TIMES_LIMIT >= windowSamples, true);

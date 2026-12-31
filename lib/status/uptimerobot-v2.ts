@@ -30,8 +30,8 @@ function vendorFailure(value: unknown): { type: string; parameter: string } | nu
 export const uptimeRobotV2Source: StatusSource = {
   async readMonitors(apiKey, now) {
     const end = Math.floor(now.getTime() / 1000);
-    // A 48 h window stays inside the 7-day API cap and still covers "now"
-    // if start/end inherit the account timezone (docs) by up to ±14 h.
+    // A 2 h window stays inside the 7-day API cap. At a 1-minute interval
+    // that is 120 samples, well under response_times_limit 600.
     const start = end - RESPONSE_TIMES_WINDOW_HOURS * 3600;
     // Omit logs_start_date and logs_end_date. The vendor rejects
     // logs_start_date=0 as invalid, and omitting the pair returns newest-first
@@ -42,8 +42,8 @@ export const uptimeRobotV2Source: StatusSource = {
       format: "json",
       timezone: "1",
       response_times: "1",
-      // Windowed samples are oldest-first. 48 h * 12/h = 576, so 600 keeps the
-      // newest checks instead of truncating them.
+      // Windowed samples are oldest-first. The mapper treats a returned count
+      // at this limit as possibly truncated and hides lastCheckedAt.
       response_times_limit: String(RESPONSE_TIMES_LIMIT),
       response_times_start_date: String(start),
       response_times_end_date: String(end),

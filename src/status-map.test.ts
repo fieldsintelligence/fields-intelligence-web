@@ -959,6 +959,50 @@ test("lastCheckedAt equals the max datetime from an unsorted samples fixture", (
   assert.equal(page.checkedAt, LAST_CHECKED_NOW.toISOString());
 });
 
+test("response_times count equal to the limit nulls lastCheckedAt and logs a warning", async () => {
+  const { RESPONSE_TIMES_LIMIT } = await importRepo("lib/status/monitors.ts");
+  const samples = Array.from({ length: RESPONSE_TIMES_LIMIT }, (_, index) => ({
+    datetime: UNSORTED_FIRST + index,
+    value: 40 + (index % 7),
+  }));
+  const warnings: string[] = [];
+  const originalWarn = console.warn;
+  console.warn = (...args: unknown[]) => {
+    warnings.push(args.map(String).join(" "));
+  };
+  try {
+    const page = lastCheckedPage([publicSiteMonitor(samples)]);
+    const site = page.monitors.find((monitor) => monitor.name === "Public site");
+    assert.equal(site?.lastCheckedAt, null, "a full response_times page must not show a possibly truncated check time");
+    assert.equal(site?.averageResponseMs, null, "a full response_times page must not show a possibly truncated latency");
+    assert.equal(
+      warnings.some((line) => line.includes("Public site")),
+      true,
+      "truncated response_times must log a warning with the monitor name",
+    );
+    assert.equal(
+      warnings.some((line) => /api[_-]?key|secret/i.test(line)),
+      false,
+      "truncation warning must not include secrets",
+    );
+  } finally {
+    console.warn = originalWarn;
+  }
+});
+
+test("response_times count below the limit still uses the max datetime", async () => {
+  const { RESPONSE_TIMES_LIMIT } = await importRepo("lib/status/monitors.ts");
+  const samples = [
+    { datetime: UNSORTED_FIRST, value: 1027 },
+    { datetime: UNSORTED_MAX, value: 623 },
+    { datetime: UNSORTED_MID, value: 79 },
+  ];
+  assert.equal(samples.length < RESPONSE_TIMES_LIMIT, true);
+  const page = lastCheckedPage([publicSiteMonitor(samples)]);
+  const site = page.monitors.find((monitor) => monitor.name === "Public site");
+  assert.equal(site?.lastCheckedAt, new Date(UNSORTED_MAX * 1000).toISOString());
+});
+
 test("lastCheckedAt is null when a monitor has no response_times samples", () => {
   const missing = lastCheckedPage([publicSiteMonitor()]);
   assert.equal(missing.monitors.find((monitor) => monitor.name === "Public site")?.lastCheckedAt, null);
