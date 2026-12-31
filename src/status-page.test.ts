@@ -42,7 +42,7 @@ test("status page states the model latency line and refreshes from /api/status",
   );
   assert.ok(board.includes("/api/status"), "board does not fetch /api/status");
   assert.ok(board.includes("60000") || board.includes("60_000"), "board does not refresh every 60 s");
-  assert.ok(board.includes("Last checked"), "board does not show Last checked");
+  assert.ok(board.includes("Checked"), "board does not show the per-monitor Checked time");
 });
 
 function visibleText(html: string): string {
@@ -231,8 +231,14 @@ function utcCheckedText(iso: string): string {
 
 function lastCheckedText(root: ParentNode): string {
   const time = root.querySelector("time");
-  assert.ok(time, "missing Last checked time element");
+  assert.ok(time, "missing Checked time element");
   return time.textContent ?? "";
+}
+
+function fixtureCheckedIso(model: ReturnType<typeof fixturePageModel>): string {
+  const iso = model.monitors[0]?.lastCheckedAt;
+  assert.ok(iso, "fixture monitor is missing lastCheckedAt");
+  return iso;
 }
 
 function installClientGlobals(window: Window & typeof globalThis): void {
@@ -345,9 +351,10 @@ async function mountStatusBoard(model: ReturnType<typeof fixturePageModel>): Pro
 
 test("Last checked uses the browser time zone after mount, including America/Chicago CST", async () => {
   const model = fixturePageModel();
-  const utc = utcCheckedText(model.checkedAt);
+  const checkedIso = fixtureCheckedIso(model);
+  const utc = utcCheckedText(checkedIso);
   const serverHtml = renderToStaticMarkup(React.createElement(StatusBoard, { initial: model }));
-  assert.ok(serverHtml.includes(utc), "server-rendered Last checked is not the UTC fallback");
+  assert.ok(serverHtml.includes(utc), "server-rendered Checked time is not the UTC fallback");
 
   const restoreZone = stubBrowserTimeZone("America/Chicago");
   const originalFetch = globalThis.fetch;
@@ -359,11 +366,17 @@ test("Last checked uses the browser time zone after mount, including America/Chi
   const mounted = await mountStatusBoard(model);
   try {
     const local = lastCheckedText(mounted.document);
-    assert.match(local, /\bCST\b/, `America/Chicago Last checked did not show CST: ${local}`);
-    assert.equal(local.includes("UTC"), false, `America/Chicago Last checked still shows UTC: ${local}`);
-    assert.match(local, /12:00:00/, `America/Chicago Last checked is not 12:00:00: ${local}`);
+    assert.match(local, /\bCST\b/, `America/Chicago Checked time did not show CST: ${local}`);
+    assert.equal(local.includes("UTC"), false, `America/Chicago Checked time still shows UTC: ${local}`);
+    assert.match(local, /12:00:00/, `America/Chicago Checked time is not 12:00:00: ${local}`);
 
-    const refreshed = { ...model, checkedAt: "2026-12-29T19:00:00.000Z" };
+    const refreshed = {
+      ...model,
+      monitors: model.monitors.map((monitor: { lastCheckedAt: string | null }) => ({
+        ...monitor,
+        lastCheckedAt: "2026-12-29T19:00:00.000Z",
+      })),
+    };
     globalThis.fetch = (async () =>
       new Response(JSON.stringify(refreshed), {
         status: 200,
@@ -387,7 +400,7 @@ test("Last checked falls back to UTC when the browser zone is invalid or missing
   assert.match(board, /timeZoneName:\s*["']short["']/);
 
   const model = fixturePageModel();
-  const utc = utcCheckedText(model.checkedAt);
+  const utc = utcCheckedText(fixtureCheckedIso(model));
   const originalFetch = globalThis.fetch;
   globalThis.fetch = (async () =>
     new Response(JSON.stringify(model), {
@@ -440,7 +453,7 @@ test("mocked /api/status payload renders eight labeled rows", () => {
   assert.ok(text.includes("Up"), "missing Up label");
   assert.ok(text.includes("Down"), "missing Down label");
   assert.ok(text.includes("Standby"), "missing Standby label");
-  assert.ok(text.includes("Last checked"), "missing Last checked");
+  assert.ok(text.includes("Checked"), "missing per-monitor Checked time");
   assert.ok(text.includes(MODEL_LINE), "missing model latency line");
   assert.ok(text.includes("fixture") || text.includes("Preview data"), "fixture source is not labeled");
   const rows = html.match(/data-monitor-row/g) ?? [];
@@ -528,10 +541,11 @@ test("the page-wide Last checked line is gone", () => {
   const model = fixturePageModel();
   const html = renderToStaticMarkup(React.createElement(StatusBoard, { initial: model }));
   const visible = visibleText(html);
+  const decoded = html.replace(/&quot;/g, '"');
   const board = read("components/StatusBoard.tsx");
   assert.equal(visible.includes("Last checked"), false, "page-wide Last checked line is still rendered");
   assert.equal(board.includes("Last checked"), false, "StatusBoard still has the page-wide Last checked line");
-  assert.ok(visible.includes(HISTORY_LINE_2), "fixed history note was changed");
+  assert.ok(decoded.includes(HISTORY_LINE_2), "fixed history note was changed");
 });
 
 test("a fresh build with old samples shows the stale banner", async () => {

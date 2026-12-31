@@ -1,4 +1,4 @@
-import { HISTORY_DAYS, STATUS_LOGS_LIMIT, STATUS_MONITORS } from "./monitors";
+import { HISTORY_DAYS, STATUS_DATA_STALE_MS, STATUS_LOGS_LIMIT, STATUS_MONITORS } from "./monitors";
 import { normalizeMonitorUrl } from "./monitor-url.mjs";
 import { truncateUptimePercent } from "./uptime";
 
@@ -17,6 +17,7 @@ export type StatusMonitor = {
   name: string;
   state: MonitorState;
   averageResponseMs: number | null;
+  lastCheckedAt: string | null;
   allTimeUptime: number | null;
   allTimeUptimeSource: AllTimeUptimeSource | null;
   days: StatusDay[];
@@ -94,7 +95,7 @@ function utcDate(now: Date, daysAgo: number): string {
   return date.toISOString().slice(0, 10);
 }
 
-function newestResponseMs(samples: unknown): number | null {
+function newestResponseSample(samples: unknown): { datetime: number; value: number } | null {
   if (!Array.isArray(samples) || samples.length === 0) return null;
   let newestDatetime = Number.NEGATIVE_INFINITY;
   let newestValue: number | null = null;
@@ -109,7 +110,39 @@ function newestResponseMs(samples: unknown): number | null {
       newestValue = value;
     }
   }
-  return newestValue;
+  if (newestValue === null || !Number.isFinite(newestDatetime)) return null;
+  return { datetime: newestDatetime, value: newestValue };
+}
+
+function newestResponseMs(samples: unknown): number | null {
+  return newestResponseSample(samples)?.value ?? null;
+}
+
+// response_times datetime values are treated as real UTC, matching the existing
+// latency mapping and live log measurements. Docs say they inherit the account
+// timezone, but a -360 minute correction would move samples by 6 hours, which
+// does not match the observed 29-33 minute lag on the 48 h window.
+function lastCheckedAtFromSamples(samples: unknown): string | null {
+  const newest = newestResponseSample(samples);
+  if (!newest) return null;
+  return new Date(newest.datetime * 1000).toISOString();
+}
+
+function dataAgeIsStale(
+  monitors: { lastCheckedAt: string | null }[],
+  checkedAt: string,
+  now: Date,
+): boolean {
+  let newestMs: number | null = null;
+  for (const monitor of monitors) {
+    if (!monitor.lastCheckedAt) continue;
+    const parsed = Date.parse(monitor.lastCheckedAt);
+    if (!Number.isFinite(parsed)) continue;
+    if (newestMs === null || parsed > newestMs) newestMs = parsed;
+  }
+  const ageSource = newestMs ?? Date.parse(checkedAt);
+  if (!Number.isFinite(ageSource)) return false;
+  return now.getTime() - ageSource > STATUS_DATA_STALE_MS;
 }
 
 function parseLogs(value: unknown): ParsedLog[] | null {
@@ -393,6 +426,7 @@ export function mapUptimeRobotToPage(payload: unknown, options: MapOptions): Sta
       name: spec.name,
       state,
       averageResponseMs: raw ? newestResponseMs(raw.response_times) : null,
+      lastCheckedAt: raw ? lastCheckedAtFromSamples(raw.response_times) : null,
       allTimeUptime,
       allTimeUptimeSource,
       days,
@@ -401,11 +435,12 @@ export function mapUptimeRobotToPage(payload: unknown, options: MapOptions): Sta
 
   const historyDays = HISTORY_DAYS;
   const historyLabel = "Daily uptime for the last 90 days.";
+  const checkedAt = options.now.toISOString();
 
   return {
     source: options.source === "fixture" ? "fixture" : "live",
-    stale: options.stale,
-    checkedAt: options.now.toISOString(),
+    stale: options.stale || dataAgeIsStale(mapped, checkedAt, options.now),
+    checkedAt,
     historyDays,
     historyLabel,
     monitors: mapped,
