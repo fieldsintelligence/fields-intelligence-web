@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { importRepo } from "./support/blog-render.mjs";
 
@@ -597,4 +598,270 @@ test("latency uses the newest sample even when older creation-window samples are
     { now: BOUNDARY_NOW, health: {}, stale: false, source: "uptimerobot" },
   ) as Page;
   assert.equal(page.monitors.find((monitor) => monitor.name === "Public site")?.averageResponseMs, 64);
+});
+
+type AllTimeMonitor = Monitor & {
+  allTimeUptime: number | null;
+  allTimeUptimeSource: "logs" | "vendor" | null;
+};
+
+type AllTimePage = Omit<Page, "monitors"> & { monitors: AllTimeMonitor[] };
+
+const { truncateUptimePercent, allTimeUptimeFromLogs } = await importRepo("lib/status/map.ts");
+const { STATUS_LOGS_LIMIT } = await importRepo("lib/status/monitors.ts");
+
+// Recovered fields-aux all-time window. Creation is 2026-12-29 23:34:43 UTC
+// after the existing tz correction. The 4877 s outage ended at 23:24:24 UTC
+// on 2026-12-30. Fixed now is 2026-12-31 00:00:00 UTC.
+const AUX_RECOVERED_NOW = new Date("2026-12-31T00:00:00.000Z");
+const AUX_DOWN_SECONDS = 4877;
+const AUX_CREATED_UTC = AUX_CREATE_RAW - -600 * 60;
+
+function allTimePage(
+  payload: unknown,
+  now: Date,
+  health: Record<string, { status: string }> = {},
+  logsLimit?: number,
+): AllTimePage {
+  return mapUptimeRobotToPage(payload, {
+    now,
+    health,
+    stale: false,
+    source: "uptimerobot",
+    ...(logsLimit === undefined ? {} : { logsLimit }),
+  }) as AllTimePage;
+}
+
+function namedAllTime(page: AllTimePage, name: string): AllTimeMonitor {
+  const monitor = page.monitors.find((entry) => entry.name === name);
+  assert.ok(monitor, `${name} missing from mapped page`);
+  return monitor;
+}
+
+function expectedAuxAllTime(now: Date): number {
+  const lifetime = now.getTime() / 1000 - AUX_CREATED_UTC;
+  return truncateUptimePercent(100 * (1 - AUX_DOWN_SECONDS / lifetime));
+}
+
+test("truncateUptimePercent keeps one decimal toward zero and never rounds up", () => {
+  assert.equal(truncateUptimePercent(99.96), 99.9);
+  assert.equal(truncateUptimePercent(100), 100);
+  assert.equal(truncateUptimePercent(94.4526), 94.4);
+  assert.equal(truncateUptimePercent(94.39), 94.3);
+  assert.equal(truncateUptimePercent(0), 0);
+});
+
+test("fields-aux all-time uptime after the 81-minute outage truncates to 94.4 at a fixed now", () => {
+  const recoveredAt = AUX_DOWN_AT + AUX_DOWN_SECONDS;
+  const page = allTimePage(
+    {
+      ...auxMonitorPayload({
+        status: 2,
+        logs: [
+          { type: 1, datetime: AUX_DOWN_AT, duration: AUX_DOWN_SECONDS },
+          { type: 2, datetime: recoveredAt, duration: 0 },
+        ],
+      }),
+      monitors: [
+        {
+          friendly_name: "fields-aux",
+          url: "https://ai.fieldsintelligence.com/status/fields-aux",
+          status: 2,
+          create_datetime: AUX_CREATE_RAW,
+          custom_uptime_ranges: ZERO_RANGES_90,
+          all_time_uptime_ratio: "100.000",
+          logs: [
+            { type: 1, datetime: AUX_DOWN_AT, duration: AUX_DOWN_SECONDS },
+            { type: 2, datetime: recoveredAt, duration: 0 },
+          ],
+        },
+      ],
+    },
+    AUX_RECOVERED_NOW,
+  );
+  const aux = namedAllTime(page, "fields-aux");
+  const expected = expectedAuxAllTime(AUX_RECOVERED_NOW);
+  assert.equal(aux.allTimeUptimeSource, "logs");
+  assert.equal(aux.allTimeUptime, 94.4);
+  assert.equal(aux.allTimeUptime, expected);
+  assert.notEqual(aux.allTimeUptime, 100);
+  assert.equal(
+    allTimeUptimeFromLogs(
+      [
+        { type: 1, datetime: AUX_DOWN_AT, duration: AUX_DOWN_SECONDS },
+        { type: 2, datetime: recoveredAt, duration: 0 },
+      ],
+      AUX_RECOVERED_NOW,
+      AUX_CREATED_UTC,
+    ),
+    94.4,
+  );
+});
+
+test("a monitor with no downtime reports all-time uptime 100.0", () => {
+  const created = unixUtc("2026-12-01T00:00:00.000Z");
+  const page = allTimePage(
+    auxMonitorPayload({
+      status: 2,
+      create_datetime: created,
+      timezone: 0,
+      ranges: FULL_UP_90,
+      logs: [{ type: 98, datetime: created, duration: 0 }],
+    }),
+    AUX_NOW,
+  );
+  const aux = namedAllTime(page, "fields-aux");
+  assert.equal(aux.allTimeUptime, 100);
+  assert.equal(aux.allTimeUptimeSource, "logs");
+});
+
+test("an ongoing outage counts downtime through now", () => {
+  const created = unixUtc("2026-12-30T00:00:00.000Z");
+  const downAt = unixUtc("2026-12-30T12:00:00.000Z");
+  const now = new Date("2026-12-30T18:00:00.000Z");
+  const page = allTimePage(
+    auxMonitorPayload({
+      status: 9,
+      create_datetime: created,
+      timezone: 0,
+      ranges: ZERO_RANGES_90,
+      logs: [{ type: 1, datetime: downAt, duration: 0 }],
+    }),
+    now,
+  );
+  const aux = namedAllTime(page, "fields-aux");
+  // 18 h lifetime, 6 h down => 66.6... truncated to 66.6
+  assert.equal(aux.state, "down");
+  assert.equal(aux.allTimeUptime, 66.6);
+  assert.equal(aux.allTimeUptimeSource, "logs");
+});
+
+test("standby counts as available in all-time uptime", () => {
+  const created = unixUtc("2026-12-01T00:00:00.000Z");
+  const page = allTimePage(
+    auxMonitorPayload({
+      status: 2,
+      create_datetime: created,
+      timezone: 0,
+      ranges: FULL_UP_90,
+      logs: [{ type: 2, datetime: created, duration: 0 }],
+    }),
+    AUX_NOW,
+    { "https://ai.fieldsintelligence.com/status/fields-aux": { status: "standby" } },
+  );
+  const aux = namedAllTime(page, "fields-aux");
+  assert.equal(aux.state, "standby");
+  assert.equal(aux.allTimeUptime, 100);
+  assert.equal(aux.allTimeUptimeSource, "logs");
+});
+
+test("paused intervals are excluded from the all-time numerator and denominator", () => {
+  const created = unixUtc("2026-12-20T00:00:00.000Z");
+  const pauseAt = unixUtc("2026-12-20T00:00:00.000Z");
+  const downAt = unixUtc("2026-12-20T12:00:00.000Z");
+  const now = new Date("2026-12-21T00:00:00.000Z");
+  const page = allTimePage(
+    auxMonitorPayload({
+      status: 2,
+      create_datetime: created,
+      timezone: 0,
+      ranges: FULL_UP_90,
+      logs: [
+        { type: 99, datetime: pauseAt, duration: 12 * 3600 },
+        { type: 98, datetime: pauseAt + 12 * 3600, duration: 0 },
+        { type: 1, datetime: downAt, duration: 6 * 3600 },
+        { type: 2, datetime: downAt + 6 * 3600, duration: 0 },
+      ],
+    }),
+    now,
+  );
+  const aux = namedAllTime(page, "fields-aux");
+  // 24 h window, 12 h paused, 6 h down outside pause => 6/12 = 50.0
+  // Counting pause in the denominator would yield 75.0.
+  assert.equal(aux.allTimeUptime, 50);
+  assert.equal(aux.allTimeUptimeSource, "logs");
+});
+
+test("hitting the logs limit with the oldest log after creation falls back to the vendor ratio", () => {
+  const created = unixUtc("2026-12-01T00:00:00.000Z");
+  const logsLimit = 3;
+  const page = allTimePage(
+    {
+      ...auxMonitorPayload({
+        status: 2,
+        create_datetime: created,
+        timezone: 0,
+        ranges: FULL_UP_90,
+        logs: [
+          { type: 2, datetime: created + 3600, duration: 0 },
+          { type: 1, datetime: created + 7200, duration: 60 },
+          { type: 2, datetime: created + 7260, duration: 0 },
+        ],
+      }),
+      monitors: [
+        {
+          friendly_name: "fields-aux",
+          url: "https://ai.fieldsintelligence.com/status/fields-aux",
+          status: 2,
+          create_datetime: created,
+          custom_uptime_ranges: FULL_UP_90,
+          all_time_uptime_ratio: "88.880",
+          logs: [
+            { type: 2, datetime: created + 3600, duration: 0 },
+            { type: 1, datetime: created + 7200, duration: 60 },
+            { type: 2, datetime: created + 7260, duration: 0 },
+          ],
+        },
+      ],
+    },
+    AUX_NOW,
+    {},
+    logsLimit,
+  );
+  const aux = namedAllTime(page, "fields-aux");
+  assert.equal(aux.allTimeUptimeSource, "vendor");
+  assert.equal(aux.allTimeUptime, 88.8);
+});
+
+test("absent logs fall back to the truncated vendor all-time ratio", () => {
+  const created = unixUtc("2026-12-01T00:00:00.000Z");
+  const page = allTimePage(
+    {
+      stat: "ok",
+      timezone: 0,
+      monitors: [
+        {
+          friendly_name: "fields-aux",
+          url: "https://ai.fieldsintelligence.com/status/fields-aux",
+          status: 2,
+          create_datetime: created,
+          custom_uptime_ranges: FULL_UP_90,
+          all_time_uptime_ratio: "99.960",
+        },
+      ],
+    },
+    AUX_NOW,
+  );
+  const aux = namedAllTime(page, "fields-aux");
+  assert.equal(aux.allTimeUptimeSource, "vendor");
+  assert.equal(aux.allTimeUptime, 99.9);
+});
+
+test("an unknown monitor omits all-time uptime", () => {
+  const page = allTimePage({ stat: "ok", monitors: [] }, AUX_NOW);
+  const site = namedAllTime(page, "Public site");
+  assert.equal(site.state, "unknown");
+  assert.equal(site.allTimeUptime, null);
+  assert.equal(site.allTimeUptimeSource, null);
+});
+
+test("daily bar values and the all-time label share truncateUptimePercent", () => {
+  const mapSrc = readFileSync(new URL("../lib/status/map.ts", import.meta.url), "utf8");
+  const boardSrc = readFileSync(new URL("../components/StatusBoard.tsx", import.meta.url), "utf8");
+  assert.match(mapSrc, /truncateUptimePercent/);
+  assert.match(boardSrc, /truncateUptimePercent/);
+  assert.match(mapSrc, /WORKAROUND\(uptimerobot-alltime-bug\):/);
+  assert.match(mapSrc, /allTimeUptimeFromLogs/);
+  assert.equal(typeof STATUS_LOGS_LIMIT, "number");
+  assert.equal(STATUS_LOGS_LIMIT >= 100, true);
 });

@@ -1,9 +1,11 @@
 // Runtime checks for the UptimeRobot v2 getMonitors fields the status page uses.
 // Example and field tables: https://uptimerobot.com/api/legacy/#getMonitors
 // Status codes: 0 paused, 1 not checked yet, 2 up, 8 seems down, 9 down.
-// average_response_time and custom_uptime_ranges are documented as rational
-// numbers with 3 decimals. The published JSON example does not include them,
-// so both a number and a 3-decimal string are accepted.
+// average_response_time, custom_uptime_ranges, and all_time_uptime_ratio are
+// documented as rational numbers with 3 decimals. The published JSON example
+// does not include them, so both a number and a 3-decimal string are accepted.
+// all_time_uptime_ratio may also arrive as an up-down-paused triple; the first
+// component is the uptime ratio.
 // response_times entries are { datetime: number, value: number >= 0 }.
 // logs entries are { type, datetime, duration? }. Extra log fields such as
 // reason are kept when present. Log datetime values are real UTC.
@@ -40,6 +42,7 @@ export type GetMonitorsMonitor = {
   create_datetime?: number;
   average_response_time?: string | number;
   custom_uptime_ranges: string | number;
+  all_time_uptime_ratio?: string | number;
   response_times?: ResponseTimeSample[];
   logs?: MonitorLog[];
 };
@@ -91,6 +94,18 @@ function parseLogs(value: unknown): MonitorLog[] | null {
   return logs;
 }
 
+function parseAllTimeRatio(value: unknown): string | number | null {
+  if (typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 100) return value;
+  if (typeof value === "string" && value.trim() !== "") {
+    const first = value.trim().split("-")[0] ?? "";
+    const parsed = Number(first);
+    if (Number.isFinite(parsed) && parsed >= 0 && parsed <= 100) {
+      return value.includes("-") ? first : value;
+    }
+  }
+  return null;
+}
+
 function parseHistory(value: unknown): string | number | null {
   const text = typeof value === "number" && Number.isFinite(value) ? String(value) : value;
   if (typeof text !== "string" || text.length === 0) return null;
@@ -118,6 +133,12 @@ function parseMonitor(value: unknown): GetMonitorsMonitor | null {
   }
   const history = parseHistory(value.custom_uptime_ranges);
   if (history === null) return null;
+  let allTimeRatio: string | number | undefined;
+  if (value.all_time_uptime_ratio !== undefined) {
+    const parsedRatio = parseAllTimeRatio(value.all_time_uptime_ratio);
+    if (parsedRatio === null) return null;
+    allTimeRatio = parsedRatio;
+  }
   let responseTimes: ResponseTimeSample[] | undefined;
   if (value.response_times !== undefined) {
     const parsedTimes = parseResponseTimes(value.response_times);
@@ -139,6 +160,7 @@ function parseMonitor(value: unknown): GetMonitorsMonitor | null {
   if (value.average_response_time !== undefined) {
     monitor.average_response_time = value.average_response_time as string | number;
   }
+  if (allTimeRatio !== undefined) monitor.all_time_uptime_ratio = allTimeRatio;
   if (responseTimes) monitor.response_times = responseTimes;
   if (logs) monitor.logs = logs;
   return monitor;

@@ -2,6 +2,7 @@
 
 import { useEffect, useState, useSyncExternalStore } from "react";
 import type { StatusDay, StatusMonitor, StatusPageModel } from "@/lib/status/map";
+import { truncateUptimePercent } from "@/lib/status/uptime";
 
 const HISTORY_LINE_1 = "Daily uptime for the last 90 days.";
 const HISTORY_LINE_2 =
@@ -29,13 +30,26 @@ function latencyTone(ms: number | null): { bucket: string; className: string } {
   return { bucket: "slow", className: "text-[#ef4444]" };
 }
 
+function displayedUptime(value: number): string {
+  return truncateUptimePercent(value).toFixed(1);
+}
+
 function barTone(day: StatusDay): { label: string; className: string } {
   if (day.uptime === null) {
     return { label: "No data", className: "border border-[#a8a29e] bg-transparent" };
   }
-  if (day.uptime >= 100) return { label: "100% uptime", className: "bg-[#166534]" };
-  if (day.uptime >= 95) return { label: "Below 100% uptime", className: "bg-[#854d0e]" };
+  const uptime = truncateUptimePercent(day.uptime);
+  if (uptime >= 100) return { label: "100% uptime", className: "bg-[#166534]" };
+  if (uptime >= 95) return { label: "Below 100% uptime", className: "bg-[#854d0e]" };
   return { label: "Below 95% uptime", className: "bg-[#991b1b]" };
+}
+
+function stateLabel(monitor: StatusMonitor): string {
+  const state = STATE_LABEL[monitor.state];
+  if (monitor.state === "unknown" || monitor.allTimeUptime === null || monitor.allTimeUptime === undefined) {
+    return state;
+  }
+  return `${state} · Uptime: ${displayedUptime(monitor.allTimeUptime)}%`;
 }
 
 function formatCheckedUtc(iso: string): string {
@@ -102,7 +116,7 @@ function DayBars({ days }: { days: StatusDay[] }) {
     <ol className="flex min-w-0 flex-1 items-end gap-px overflow-x-auto" aria-label="Daily uptime">
       {days.map((day) => {
         const tone = barTone(day);
-        const percent = day.uptime === null ? "No data" : `${day.uptime}%`;
+        const percent = day.uptime === null ? "No data" : `${truncateUptimePercent(day.uptime)}%`;
         const tip = `${day.date}: ${percent}`;
         return (
           <li key={day.date} className="min-w-0 max-w-2 flex-1">
@@ -188,7 +202,7 @@ export function StatusBoard({ initial }: { initial: StatusPageModel }) {
                     />
                     <div>
                       <p className="font-medium text-navy">{monitor.name}</p>
-                      <p className="text-sm text-navy">{STATE_LABEL[monitor.state]}</p>
+                      <p className="text-sm text-navy">{stateLabel(monitor)}</p>
                     </div>
                   </div>
                   <p className={`shrink-0 whitespace-nowrap text-2xl font-bold tabular-nums ${latency.className}`}>
@@ -199,9 +213,6 @@ export function StatusBoard({ initial }: { initial: StatusPageModel }) {
                   </p>
                   <DayBars days={monitor.days} />
                 </div>
-                <p className="mt-2 text-xs text-navy">
-                  {monitor.days.length} daily {monitor.days.length === 1 ? "bar" : "bars"}
-                </p>
               </li>
             );
           })}

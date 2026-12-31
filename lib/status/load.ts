@@ -95,7 +95,7 @@ function withUnknownHealth(page: StatusPageModel, failedUrls: Set<string>): Stat
     monitors: page.monitors.map((monitor) => {
       const spec = STATUS_MONITORS.find((item) => item.name === monitor.name);
       if (!spec || !failedUrls.has(spec.url) || monitor.state !== "up") return monitor;
-      return { ...monitor, state: "unknown" };
+      return { ...monitor, state: "unknown", allTimeUptime: null, allTimeUptimeSource: null };
     }),
   };
 }

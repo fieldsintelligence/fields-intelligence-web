@@ -843,3 +843,114 @@ test("live mapping marks the unloaded GB300 model as standby", async () => {
     status.resetStatusCache();
   }
 });
+
+test("the schema keeps all_time_uptime_ratio for vendor fallback", () => {
+  const parsed = schema.parseGetMonitorsResponse({
+    stat: "ok",
+    timezone: -600,
+    monitors: [
+      {
+        friendly_name: "fields-aux",
+        url: "https://ai.fieldsintelligence.com/status/fields-aux",
+        status: 2,
+        create_datetime: 1798551283,
+        custom_uptime_ranges: Array.from({ length: 90 }, () => "100.000").join("-"),
+        all_time_uptime_ratio: "100.000",
+      },
+    ],
+  });
+  assert.ok(parsed, "payload with all_time_uptime_ratio was rejected");
+  assert.equal(parsed.monitors[0]?.all_time_uptime_ratio, "100.000");
+});
+
+test("getMonitors asks for all-time ratio and a log window that can cover creation", async () => {
+  const previous = process.env.UPTIMEROBOT_API_KEY;
+  process.env.UPTIMEROBOT_API_KEY = INVENTED_UPTIMEROBOT_KEY;
+  status.resetStatusCache();
+  const original = globalThis.fetch;
+  const originalNow = Date.now;
+  const now = Date.parse("2026-12-30T22:10:00.000Z");
+  Date.now = () => now;
+  let bodyText = "";
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (url.includes("uptimerobot.com")) {
+      bodyText = String(init?.body ?? "");
+      return jsonResponse(uptimeRobotFixture);
+    }
+    return jsonResponse({ status: "up" });
+  }) as typeof fetch;
+  try {
+    const { status: code } = await getStatus();
+    assert.equal(code, 200);
+    const params = new URLSearchParams(bodyText);
+    assert.equal(params.get("all_time_uptime_ratio"), "1", "getMonitors did not request all_time_uptime_ratio=1");
+    const limit = Number(params.get("logs_limit"));
+    assert.equal(Number.isFinite(limit) && limit >= 200, true, "logs_limit was not raised for all-time coverage");
+    const start = Number(params.get("logs_start_date"));
+    assert.equal(Number.isFinite(start), true, "missing logs_start_date");
+    assert.equal(start <= now / 1000 - 90 * 86400, true, "logs_start_date does not cover creation beyond the 90-day bar window");
+  } finally {
+    globalThis.fetch = original;
+    Date.now = originalNow;
+    if (previous === undefined) delete process.env.UPTIMEROBOT_API_KEY;
+    else process.env.UPTIMEROBOT_API_KEY = previous;
+    status.resetStatusCache();
+  }
+});
+
+test("live /api/status includes truncated all-time uptime from logs for recovered fields-aux", async () => {
+  const previous = process.env.UPTIMEROBOT_API_KEY;
+  process.env.UPTIMEROBOT_API_KEY = INVENTED_UPTIMEROBOT_KEY;
+  status.resetStatusCache();
+  const original = globalThis.fetch;
+  const originalNow = Date.now;
+  const now = Date.parse("2026-12-31T00:00:00.000Z");
+  Date.now = () => now;
+  const payload = structuredClone(uptimeRobotFixture) as {
+    timezone: number;
+    monitors: Array<{
+      friendly_name: string;
+      status: number;
+      create_datetime: number;
+      custom_uptime_ranges: string;
+      all_time_uptime_ratio?: string;
+      logs?: unknown;
+    }>;
+  };
+  payload.timezone = -600;
+  const aux = payload.monitors.find((monitor) => monitor.friendly_name === "fields-aux");
+  assert.ok(aux, "fixture is missing fields-aux");
+  aux.status = 2;
+  aux.create_datetime = 1798551283;
+  aux.custom_uptime_ranges = Array.from({ length: 90 }, () => "0.000").join("-");
+  aux.all_time_uptime_ratio = "100.000";
+  aux.logs = [
+    { type: 1, datetime: 1798668187, duration: 4877 },
+    { type: 2, datetime: 1798668187 + 4877, duration: 0 },
+  ];
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.includes("uptimerobot.com")) return jsonResponse(payload);
+    return jsonResponse({ status: "up" });
+  }) as typeof fetch;
+  try {
+    const { status: code, json, text } = await getStatus();
+    assert.equal(code, 200);
+    const monitors = json.monitors as {
+      name: string;
+      allTimeUptime: number | null;
+      allTimeUptimeSource: string | null;
+    }[];
+    const mapped = monitors.find((monitor) => monitor.name === "fields-aux");
+    assert.equal(mapped?.allTimeUptime, 94.4);
+    assert.equal(mapped?.allTimeUptimeSource, "logs");
+    assert.equal(/uptimerobot/i.test(text), false, "/api/status payload contains UptimeRobot");
+  } finally {
+    globalThis.fetch = original;
+    Date.now = originalNow;
+    if (previous === undefined) delete process.env.UPTIMEROBOT_API_KEY;
+    else process.env.UPTIMEROBOT_API_KEY = previous;
+    status.resetStatusCache();
+  }
+});

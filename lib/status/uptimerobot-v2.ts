@@ -1,5 +1,5 @@
 import { dailyUptimeRanges } from "./map";
-import { STATUS_FETCH_TIMEOUT_MS } from "./monitors";
+import { STATUS_FETCH_TIMEOUT_MS, STATUS_LOGS_LIMIT } from "./monitors";
 import { parseGetMonitorsResponse } from "./schema";
 import type { StatusSource } from "./source";
 
@@ -15,9 +15,10 @@ export const uptimeRobotV2Source: StatusSource = {
     // A 48 h window stays inside the 7-day API cap and still covers "now"
     // if start/end inherit the account timezone (docs) by up to ±14 h.
     const start = end - 48 * 3600;
-    // Daily bars are rebuilt from state-change logs. 200 events covers 90 days
-    // unless a monitor flaps far more than the 5-minute check interval.
-    const logsStart = end - 90 * 86400;
+    // Daily bars and all-time uptime are rebuilt from state-change logs.
+    // Start at epoch so the window can cover create_datetime; retention still
+    // caps what the vendor returns. STATUS_LOGS_LIMIT is the completeness cap.
+    const logsStart = 0;
     const body = new URLSearchParams({
       api_key: apiKey,
       format: "json",
@@ -27,8 +28,9 @@ export const uptimeRobotV2Source: StatusSource = {
       response_times_start_date: String(start),
       response_times_end_date: String(end),
       custom_uptime_ranges: dailyUptimeRanges(now),
+      all_time_uptime_ratio: "1",
       logs: "1",
-      logs_limit: "200",
+      logs_limit: String(STATUS_LOGS_LIMIT),
       logs_start_date: String(logsStart),
       logs_end_date: String(end),
     });

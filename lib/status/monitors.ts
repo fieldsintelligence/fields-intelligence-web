@@ -17,3 +17,8 @@ export const CHECK_INTERVAL_SECONDS = 300;
 export const STATUS_CACHE_MS = 60_000;
 export const STATUS_FAILURE_CACHE_MS = 15_000;
 export const STATUS_FETCH_TIMEOUT_MS = 8_000;
+// All-time uptime needs logs back to create_datetime. 500 covers 90 days of
+// daily bars and a typical creation window unless a monitor flaps far more
+// than the 5-minute check interval. Hitting this cap with the oldest log
+// after creation is treated as incomplete.
+export const STATUS_LOGS_LIMIT = 500;
