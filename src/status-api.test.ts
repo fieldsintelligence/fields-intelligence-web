@@ -370,11 +370,13 @@ test("the schema ignores unused monitor fields and rejects bad latency or days",
   assert.equal(schema.parseGetMonitorsResponse(missingHistory), null);
 });
 
-test("a failed standby read is stale and does not show the model as Up", async () => {
+test("a failed standby read does not show the model as Up", async () => {
   const previous = process.env.UPTIMEROBOT_API_KEY;
   process.env.UPTIMEROBOT_API_KEY = INVENTED_UPTIMEROBOT_KEY;
   status.resetStatusCache();
   const original = globalThis.fetch;
+  const originalNow = Date.now;
+  Date.now = () => Date.parse("2026-12-29T18:00:00.000Z");
   globalThis.fetch = (async (input: RequestInfo | URL) => {
     const url = String(input);
     if (url.includes("uptimerobot.com")) return jsonResponse(uptimeRobotFixture);
@@ -384,12 +386,13 @@ test("a failed standby read is stale and does not show the model as Up", async (
   try {
     const { status: code, json } = await getStatus();
     assert.equal(code, 200);
-    assert.equal(json.stale, true);
+    assert.equal(json.stale, false);
     const monitors = json.monitors as { name: string; state: string }[];
     assert.equal(monitors.find((monitor) => monitor.name === "fields-sec")?.state, "unknown");
     assert.notEqual(monitors.find((monitor) => monitor.name === "fields-sec")?.state, "up");
   } finally {
     globalThis.fetch = original;
+    Date.now = originalNow;
     if (previous === undefined) delete process.env.UPTIMEROBOT_API_KEY;
     else process.env.UPTIMEROBOT_API_KEY = previous;
     status.resetStatusCache();
@@ -430,11 +433,13 @@ test("the status page and the status API share one UptimeRobot call across bundl
   }
 });
 
-test("an api failure shows Unknown, not Standby, and stays stale", async () => {
+test("an api failure shows Unknown, not Standby", async () => {
   const previous = process.env.UPTIMEROBOT_API_KEY;
   process.env.UPTIMEROBOT_API_KEY = INVENTED_UPTIMEROBOT_KEY;
   status.resetStatusCache();
   const original = globalThis.fetch;
+  const originalNow = Date.now;
+  Date.now = () => Date.parse("2026-12-29T18:00:00.000Z");
   globalThis.fetch = (async (input: RequestInfo | URL) => {
     const url = String(input);
     if (url.includes("uptimerobot.com")) return jsonResponse(uptimeRobotFixture);
@@ -444,13 +449,14 @@ test("an api failure shows Unknown, not Standby, and stays stale", async () => {
   try {
     const { status: code, json } = await getStatus();
     assert.equal(code, 200);
-    assert.equal(json.stale, true);
+    assert.equal(json.stale, false);
     const monitors = json.monitors as { name: string; state: string }[];
     for (const name of ["fields-core", "fields-sec", "fields-aux"]) {
       assert.equal(monitors.find((monitor) => monitor.name === name)?.state, "unknown");
     }
   } finally {
     globalThis.fetch = original;
+    Date.now = originalNow;
     if (previous === undefined) delete process.env.UPTIMEROBOT_API_KEY;
     else process.env.UPTIMEROBOT_API_KEY = previous;
     status.resetStatusCache();
@@ -489,7 +495,7 @@ test("an api failure does not keep an old Down when UptimeRobot now reports up",
     now += 301_000;
     const second = await getStatus();
     const secondMonitors = second.json.monitors as { name: string; state: string }[];
-    assert.equal(second.json.stale, true);
+    assert.equal(second.json.stale, false);
     assert.equal(secondMonitors.find((monitor) => monitor.name === "fields-sec")?.state, "unknown");
   } finally {
     globalThis.fetch = original;
@@ -522,14 +528,14 @@ test("an api failure keeps the UptimeRobot reading cached for 60 seconds", async
   }) as typeof fetch;
   try {
     const first = await getStatus();
-    assert.equal(first.json.stale, true);
+    assert.equal(first.json.stale, false);
     assert.equal(uptimeRobotFetches, 1);
     const healthAfterFirst = healthFetches;
     now += 16_000;
     const second = await getStatus();
-    assert.equal(second.json.stale, true);
+    assert.equal(second.json.stale, false);
     assert.equal(uptimeRobotFetches, 1);
-    assert.equal(healthFetches > healthAfterFirst, true);
+    assert.equal(healthFetches, healthAfterFirst, "a health miss must not drop the 60 s page cache");
     now += 60_000;
     await getStatus();
     assert.equal(uptimeRobotFetches, 2);
@@ -1053,6 +1059,151 @@ test("live /api/status includes truncated all-time uptime from logs for recovere
     assert.equal(mapped?.allTimeUptime, 94.4);
     assert.equal(mapped?.allTimeUptimeSource, "logs");
     assert.equal(/uptimerobot/i.test(text), false, "/api/status payload contains UptimeRobot");
+  } finally {
+    globalThis.fetch = original;
+    Date.now = originalNow;
+    if (previous === undefined) delete process.env.UPTIMEROBOT_API_KEY;
+    else process.env.UPTIMEROBOT_API_KEY = previous;
+    status.resetStatusCache();
+  }
+});
+
+const FIXTURE_NOW_MS = Date.parse("2026-12-29T18:00:00.000Z");
+const STALE_BANNER = "The latest check did not complete. Some readings may be out of date.";
+
+function fieldsAuxDownFixture(): unknown {
+  const payload = structuredClone(uptimeRobotFixture) as {
+    monitors: Array<{ friendly_name: string; status: number }>;
+  };
+  const aux = payload.monitors.find((monitor) => monitor.friendly_name === "fields-aux");
+  if (aux) aux.status = 9;
+  return payload;
+}
+
+test("a health 503 with {\"status\":\"down\"} gives monitor state down and stale false", async () => {
+  const previous = process.env.UPTIMEROBOT_API_KEY;
+  process.env.UPTIMEROBOT_API_KEY = INVENTED_UPTIMEROBOT_KEY;
+  status.resetStatusCache();
+  const original = globalThis.fetch;
+  const originalNow = Date.now;
+  Date.now = () => FIXTURE_NOW_MS;
+  const payload = fieldsAuxDownFixture();
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.includes("uptimerobot.com")) return jsonResponse(payload);
+    if (url.includes("/status/fields-aux")) return jsonResponse({ status: "down" }, 503);
+    if (url.includes("/status/fields-sec")) return jsonResponse({ status: "standby" });
+    return jsonResponse({ status: "up" });
+  }) as typeof fetch;
+  try {
+    const { status: code, json } = await getStatus();
+    assert.equal(code, 200);
+    assert.equal(json.stale, false, "a 503 health body with status down must not mark the page stale");
+    const monitors = json.monitors as { name: string; state: string }[];
+    assert.equal(monitors.find((monitor) => monitor.name === "fields-aux")?.state, "down");
+    assert.equal(monitors.find((monitor) => monitor.name === "fields-core")?.state, "up");
+    assert.equal(monitors.find((monitor) => monitor.name === "fields-sec")?.state, "standby");
+  } finally {
+    globalThis.fetch = original;
+    Date.now = originalNow;
+    if (previous === undefined) delete process.env.UPTIMEROBOT_API_KEY;
+    else process.env.UPTIMEROBOT_API_KEY = previous;
+    status.resetStatusCache();
+  }
+});
+
+test("a timeout on one health URL makes that monitor unknown, with stale false and the other monitors unaffected", async () => {
+  const previous = process.env.UPTIMEROBOT_API_KEY;
+  process.env.UPTIMEROBOT_API_KEY = INVENTED_UPTIMEROBOT_KEY;
+  status.resetStatusCache();
+  const original = globalThis.fetch;
+  const originalNow = Date.now;
+  Date.now = () => FIXTURE_NOW_MS;
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.includes("uptimerobot.com")) return jsonResponse(uptimeRobotFixture);
+    if (url.includes("/status/fields-sec")) {
+      throw Object.assign(new Error("The operation was aborted due to timeout"), { name: "TimeoutError" });
+    }
+    if (url.includes("/status/fields-core")) return jsonResponse({ status: "up" });
+    if (url.includes("/status/fields-aux")) return jsonResponse({ status: "up" });
+    return jsonResponse({ status: "up" });
+  }) as typeof fetch;
+  try {
+    const { status: code, json } = await getStatus();
+    assert.equal(code, 200);
+    assert.equal(json.stale, false, "a single health timeout must not mark the page stale");
+    const monitors = json.monitors as { name: string; state: string }[];
+    assert.equal(monitors.find((monitor) => monitor.name === "fields-sec")?.state, "unknown");
+    assert.equal(monitors.find((monitor) => monitor.name === "fields-core")?.state, "up");
+    assert.equal(monitors.find((monitor) => monitor.name === "fields-aux")?.state, "up");
+    assert.equal(monitors.find((monitor) => monitor.name === "Public site")?.state, "up");
+  } finally {
+    globalThis.fetch = original;
+    Date.now = originalNow;
+    if (previous === undefined) delete process.env.UPTIMEROBOT_API_KEY;
+    else process.env.UPTIMEROBOT_API_KEY = previous;
+    status.resetStatusCache();
+  }
+});
+
+test("old samples with a fresh build show the stale banner", async () => {
+  const previous = process.env.UPTIMEROBOT_API_KEY;
+  process.env.UPTIMEROBOT_API_KEY = INVENTED_UPTIMEROBOT_KEY;
+  status.resetStatusCache();
+  const original = globalThis.fetch;
+  const originalNow = Date.now;
+  const now = FIXTURE_NOW_MS + 16 * 60 * 1000;
+  Date.now = () => now;
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.includes("uptimerobot.com")) return jsonResponse(uptimeRobotFixture);
+    if (url.includes("/status/fields-sec")) return jsonResponse({ status: "standby" });
+    return jsonResponse({ status: "up" });
+  }) as typeof fetch;
+  try {
+    const { status: code, json } = await getStatus();
+    assert.equal(code, 200);
+    assert.equal(json.stale, true, "samples older than 15 minutes on a fresh build must mark the page stale");
+    const { StatusBoard } = await importRepo("components/StatusBoard.tsx");
+    const { createRequire } = await import("node:module");
+    const require = createRequire(import.meta.url);
+    const React = require("react");
+    const { renderToStaticMarkup } = require("react-dom/server");
+    const html = renderToStaticMarkup(React.createElement(StatusBoard, { initial: json }));
+    assert.ok(html.includes(STALE_BANNER), "fresh build with old samples did not show the stale banner");
+  } finally {
+    globalThis.fetch = original;
+    Date.now = originalNow;
+    if (previous === undefined) delete process.env.UPTIMEROBOT_API_KEY;
+    else process.env.UPTIMEROBOT_API_KEY = previous;
+    status.resetStatusCache();
+  }
+});
+
+test("a non-JSON 5xx health response makes that monitor unknown and leaves the page not stale", async () => {
+  const previous = process.env.UPTIMEROBOT_API_KEY;
+  process.env.UPTIMEROBOT_API_KEY = INVENTED_UPTIMEROBOT_KEY;
+  status.resetStatusCache();
+  const original = globalThis.fetch;
+  const originalNow = Date.now;
+  Date.now = () => FIXTURE_NOW_MS;
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.includes("uptimerobot.com")) return jsonResponse(uptimeRobotFixture);
+    if (url.includes("/status/fields-aux")) return new Response("internal error", { status: 500 });
+    if (url.includes("/status/fields-sec")) return jsonResponse({ status: "standby" });
+    return jsonResponse({ status: "up" });
+  }) as typeof fetch;
+  try {
+    const { status: code, json } = await getStatus();
+    assert.equal(code, 200);
+    assert.equal(json.stale, false, "a non-JSON 5xx health response must not mark the page stale");
+    const monitors = json.monitors as { name: string; state: string }[];
+    assert.equal(monitors.find((monitor) => monitor.name === "fields-aux")?.state, "unknown");
+    assert.equal(monitors.find((monitor) => monitor.name === "fields-core")?.state, "up");
+    assert.equal(monitors.find((monitor) => monitor.name === "fields-sec")?.state, "standby");
+    assert.equal(monitors.find((monitor) => monitor.name === "Public site")?.state, "up");
   } finally {
     globalThis.fetch = original;
     Date.now = originalNow;
