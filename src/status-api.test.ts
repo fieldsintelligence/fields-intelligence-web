@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
+import { createRequire } from "node:module";
 import { test } from "node:test";
 import { importRepo } from "./support/blog-render.mjs";
+
+const require = createRequire(import.meta.url);
+const { renderToStaticMarkup } = require("react-dom/server");
 
 const fixture = await importRepo("src/fixtures/uptimerobot-status.fixture.ts");
 const INVENTED_UPTIMEROBOT_KEY = fixture.INVENTED_UPTIMEROBOT_KEY as string;
@@ -12,6 +16,10 @@ const uptimeRobotFixture = fixture.uptimeRobotFixture;
 const route = await importRepo("app/api/status/route.ts");
 const status = await importRepo("lib/status/load.ts");
 const schema = await importRepo("lib/status/schema.ts");
+
+// Live-path tests exercise production key selection. Preview coverage sets
+// VERCEL_ENV=preview in the tests that need it.
+if (process.env.VERCEL_ENV === undefined) process.env.VERCEL_ENV = "production";
 
 const UPSTREAM_ERROR = "UPSTREAM_SECRET_ERROR_TEXT_do_not_leak";
 
@@ -1209,6 +1217,429 @@ test("a non-JSON 5xx health response makes that monitor unknown and leaves the p
     Date.now = originalNow;
     if (previous === undefined) delete process.env.UPTIMEROBOT_API_KEY;
     else process.env.UPTIMEROBOT_API_KEY = previous;
+    status.resetStatusCache();
+  }
+});
+
+const STATUS_STORE_KEY = Symbol.for("fields.status.cache");
+
+function coldStatusInstance(): void {
+  const shared = (globalThis as typeof globalThis & {
+    [STATUS_STORE_KEY]?: {
+      cache: unknown;
+      urCache: unknown;
+      lastGood: unknown;
+      inFlight: unknown;
+      failureUntil: number;
+    };
+  })[STATUS_STORE_KEY];
+  if (!shared) return;
+  shared.cache = null;
+  shared.urCache = null;
+  shared.lastGood = null;
+  shared.inFlight = null;
+  shared.failureUntil = 0;
+}
+
+function restoreEnv(name: string, previous: string | undefined): void {
+  if (previous === undefined) delete process.env[name];
+  else process.env[name] = previous;
+}
+
+async function renderStatusPage(): Promise<string> {
+  const page = await importRepo("app/status/page.tsx");
+  const tree = await page.default();
+  return renderToStaticMarkup(tree);
+}
+
+test("a cold instance with a stored durable snapshot serves the board stale when the adapter fails", async () => {
+  const previousKey = process.env.UPTIMEROBOT_API_KEY;
+  const previousEnv = process.env.VERCEL_ENV;
+  process.env.UPTIMEROBOT_API_KEY = INVENTED_UPTIMEROBOT_KEY;
+  process.env.VERCEL_ENV = "production";
+  status.resetStatusCache();
+  const original = globalThis.fetch;
+  const originalNow = Date.now;
+  Date.now = () => Date.parse("2026-12-29T18:00:00.000Z");
+  let mode: "ok" | "fail" = "ok";
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.includes("uptimerobot.com")) {
+      if (mode === "fail") throw new TypeError("fetch failed");
+      return jsonResponse(uptimeRobotFixture);
+    }
+    return jsonResponse({ status: "up" });
+  }) as typeof fetch;
+  try {
+    const fresh = await getStatus();
+    assert.equal(fresh.status, 200);
+    assert.equal(fresh.json.stale, false);
+    assert.equal(fresh.json.source, "live");
+    coldStatusInstance();
+    mode = "fail";
+    const stale = await getStatus();
+    assert.equal(stale.status, 200, "cold instance with a durable snapshot returned unavailable");
+    assert.equal(stale.json.stale, true);
+    assert.equal(stale.json.source, "live");
+    assert.equal(Array.isArray(stale.json.monitors), true);
+    assert.equal((stale.json.monitors as unknown[]).length, 8);
+    const html = await renderStatusPage();
+    assert.equal(html.includes("Status is temporarily unavailable."), false);
+    assert.ok(
+      html.includes("The latest check did not complete. Some readings may be out of date."),
+      "cold instance with a durable snapshot did not render the stale banner",
+    );
+    assert.equal(/uptimerobot/i.test(html), false, "status page contains UptimeRobot");
+    const snapshotText = JSON.stringify(stale.json);
+    assert.equal(snapshotText.includes(INVENTED_UPTIMEROBOT_KEY), false, "snapshot contains the API key");
+  } finally {
+    globalThis.fetch = original;
+    Date.now = originalNow;
+    restoreEnv("UPTIMEROBOT_API_KEY", previousKey);
+    restoreEnv("VERCEL_ENV", previousEnv);
+    status.resetStatusCache();
+  }
+});
+
+async function adapterFailureLogs(
+  respond: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>,
+): Promise<{ code: number; text: string; logged: string[] }> {
+  const previousKey = process.env.UPTIMEROBOT_API_KEY;
+  const previousEnv = process.env.VERCEL_ENV;
+  process.env.UPTIMEROBOT_API_KEY = INVENTED_UPTIMEROBOT_KEY;
+  process.env.VERCEL_ENV = "production";
+  status.resetStatusCache();
+  const original = globalThis.fetch;
+  const originalError = console.error;
+  const logged: string[] = [];
+  console.error = (...args: unknown[]) => {
+    logged.push(args.map((arg) => String(arg)).join(" "));
+  };
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input).includes("uptimerobot.com")) return respond(input, init);
+    return jsonResponse({ status: "up" });
+  }) as typeof fetch;
+  try {
+    const result = await getStatus();
+    return { code: result.status, text: result.text, logged };
+  } finally {
+    console.error = originalError;
+    globalThis.fetch = original;
+    restoreEnv("UPTIMEROBOT_API_KEY", previousKey);
+    restoreEnv("VERCEL_ENV", previousEnv);
+    status.resetStatusCache();
+  }
+}
+
+function assertLoggedOnce(logged: string[], reason: string): string {
+  const hits = logged.filter((line) => line.includes(reason));
+  assert.equal(hits.length, 1, `expected exactly one log for ${reason}, got ${JSON.stringify(logged)}`);
+  const line = hits[0] ?? "";
+  assert.equal(line.includes(INVENTED_UPTIMEROBOT_KEY), false, "server log contains the API key");
+  assert.equal(line.includes("api_key"), false, "server log contains the request body");
+  return line;
+}
+
+test("adapter timeout logs timeout exactly once and never logs the API key", async () => {
+  const timeout = new Error("The operation was aborted due to timeout");
+  timeout.name = "TimeoutError";
+  const { code, logged, text } = await adapterFailureLogs(async () => {
+    throw timeout;
+  });
+  assert.equal(code, 503);
+  assertLoggedOnce(logged, "timeout");
+  assert.equal(text.includes(INVENTED_UPTIMEROBOT_KEY), false);
+});
+
+test("adapter network error logs network exactly once and never logs the API key", async () => {
+  const { code, logged, text } = await adapterFailureLogs(async () => {
+    throw new TypeError("fetch failed");
+  });
+  assert.equal(code, 503);
+  assertLoggedOnce(logged, "network");
+  assert.equal(logged.join("\n").includes("timeout"), false);
+  assert.equal(text.includes(INVENTED_UPTIMEROBOT_KEY), false);
+});
+
+test("adapter HTTP error logs the status code exactly once and never logs the API key", async () => {
+  const { code, logged, text } = await adapterFailureLogs(async () => {
+    return new Response(UPSTREAM_ERROR, { status: 500 });
+  });
+  assert.equal(code, 503);
+  assertLoggedOnce(logged, "HTTP 500");
+  assert.equal(text.includes(UPSTREAM_ERROR), false);
+  assert.equal(text.includes(INVENTED_UPTIMEROBOT_KEY), false);
+});
+
+test("adapter non-JSON body logs non-JSON exactly once and never logs the API key", async () => {
+  const { code, logged, text } = await adapterFailureLogs(async () => {
+    return new Response("not-json", { status: 200, headers: { "content-type": "text/plain" } });
+  });
+  assert.equal(code, 503);
+  assertLoggedOnce(logged, "non-JSON");
+  assert.equal(text.includes("not-json"), false);
+  assert.equal(text.includes(INVENTED_UPTIMEROBOT_KEY), false);
+});
+
+test("adapter stat:fail logs the vendor type and parameter exactly once and never logs the API key", async () => {
+  const { code, logged, text } = await adapterFailureLogs(async () => {
+    return jsonResponse({
+      stat: "fail",
+      error: {
+        type: "invalid_parameter",
+        parameter_name: "logs_start_date",
+        message: "logs_start_date is invalid.",
+      },
+    });
+  });
+  assert.equal(code, 503);
+  const line = assertLoggedOnce(logged, "stat:fail");
+  assert.match(line, /invalid_parameter/);
+  assert.match(line, /logs_start_date/);
+  assert.equal(text.includes("invalid_parameter"), false);
+  assert.equal(text.includes(INVENTED_UPTIMEROBOT_KEY), false);
+});
+
+test("adapter HTTP 429 logs the status and rate-limit headers", async () => {
+  const { code, logged, text } = await adapterFailureLogs(async () => {
+    return new Response("rate limited", {
+      status: 429,
+      headers: {
+        "x-ratelimit-remaining": "0",
+        "x-ratelimit-limit": "10",
+        "retry-after": "12",
+      },
+    });
+  });
+  assert.equal(code, 503);
+  const line = assertLoggedOnce(logged, "HTTP 429");
+  assert.match(line, /x-ratelimit-remaining[=:]?\s*0/);
+  assert.match(line, /x-ratelimit-limit[=:]?\s*10/);
+  assert.match(line, /retry-after[=:]?\s*12/);
+  assert.equal(text.includes(INVENTED_UPTIMEROBOT_KEY), false);
+});
+
+test("a cold adapter failure with no durable snapshot is still unavailable", async () => {
+  const previousKey = process.env.UPTIMEROBOT_API_KEY;
+  const previousEnv = process.env.VERCEL_ENV;
+  process.env.UPTIMEROBOT_API_KEY = INVENTED_UPTIMEROBOT_KEY;
+  process.env.VERCEL_ENV = "production";
+  status.resetStatusCache();
+  const original = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    if (String(input).includes("uptimerobot.com")) throw new TypeError("fetch failed");
+    return jsonResponse({ status: "up" });
+  }) as typeof fetch;
+  try {
+    const { status: code, json, text } = await getStatus();
+    assert.equal(code, 503);
+    assert.equal(json.error, "Status is temporarily unavailable.");
+    const html = await renderStatusPage();
+    assert.ok(html.includes("Status is temporarily unavailable."));
+    assert.equal(text.includes(INVENTED_UPTIMEROBOT_KEY), false);
+  } finally {
+    globalThis.fetch = original;
+    restoreEnv("UPTIMEROBOT_API_KEY", previousKey);
+    restoreEnv("VERCEL_ENV", previousEnv);
+    status.resetStatusCache();
+  }
+});
+
+test("non-production without the preview key uses the fixture and never reads UPTIMEROBOT_API_KEY", async () => {
+  const previousKey = process.env.UPTIMEROBOT_API_KEY;
+  const previousPreview = process.env.UPTIMEROBOT_PREVIEW_API_KEY;
+  const previousEnv = process.env.VERCEL_ENV;
+  process.env.UPTIMEROBOT_API_KEY = INVENTED_UPTIMEROBOT_KEY;
+  delete process.env.UPTIMEROBOT_PREVIEW_API_KEY;
+  process.env.VERCEL_ENV = "preview";
+  status.resetStatusCache();
+  const original = globalThis.fetch;
+  let fetches = 0;
+  globalThis.fetch = (async () => {
+    fetches += 1;
+    throw new Error("preview without a preview key must not call the vendor");
+  }) as typeof fetch;
+  try {
+    const { status: code, json, text } = await getStatus();
+    assert.equal(code, 200);
+    assert.equal(json.source, "fixture");
+    assert.equal(fetches, 0);
+    const html = await renderStatusPage();
+    assert.ok(html.includes("Preview data. This is invented fixture status, not a live reading."));
+    assert.equal(/uptimerobot/i.test(html), false, "status page contains UptimeRobot");
+    assert.equal(text.includes(INVENTED_UPTIMEROBOT_KEY), false);
+    const { readFileSync } = await import("node:fs");
+    const { join } = await import("node:path");
+    const loadSrc = readFileSync(join(process.cwd(), "lib/status/load.ts"), "utf8");
+    assert.match(
+      loadSrc,
+      /VERCEL_ENV\s*===\s*["']production["'][\s\S]{0,200}UPTIMEROBOT_API_KEY|UPTIMEROBOT_API_KEY[\s\S]{0,200}VERCEL_ENV\s*===\s*["']production["']/,
+      "load.ts reads UPTIMEROBOT_API_KEY outside production",
+    );
+    assert.equal(
+      /process\.env\.UPTIMEROBOT_API_KEY/.test(loadSrc) && !/VERCEL_ENV\s*===\s*["']production["']/.test(loadSrc),
+      false,
+      "non-production still reads UPTIMEROBOT_API_KEY",
+    );
+  } finally {
+    globalThis.fetch = original;
+    restoreEnv("UPTIMEROBOT_API_KEY", previousKey);
+    restoreEnv("UPTIMEROBOT_PREVIEW_API_KEY", previousPreview);
+    restoreEnv("VERCEL_ENV", previousEnv);
+    status.resetStatusCache();
+  }
+});
+
+function snapshotKeyFromModule(snapshot: {
+  statusSnapshotKey?: () => string;
+  STATUS_SNAPSHOT_KEY?: string;
+}): string {
+  if (typeof snapshot.statusSnapshotKey === "function") return snapshot.statusSnapshotKey();
+  return snapshot.STATUS_SNAPSHOT_KEY ?? "";
+}
+
+test("snapshot cache key differs per VERCEL_ENV", async () => {
+  const previousEnv = process.env.VERCEL_ENV;
+  const snapshot = await importRepo("lib/status/snapshot.ts");
+  try {
+    process.env.VERCEL_ENV = "production";
+    const production = snapshotKeyFromModule(snapshot);
+    process.env.VERCEL_ENV = "preview";
+    const preview = snapshotKeyFromModule(snapshot);
+    process.env.VERCEL_ENV = "development";
+    const development = snapshotKeyFromModule(snapshot);
+    delete process.env.VERCEL_ENV;
+    const unset = snapshotKeyFromModule(snapshot);
+
+    assert.equal(production, "fields.status.lastGood.v1.production");
+    assert.equal(preview, "fields.status.lastGood.v1.preview");
+    assert.equal(development, "fields.status.lastGood.v1.development");
+    assert.match(unset, /^fields\.status\.lastGood\.v1\.(development|local)$/);
+    assert.notEqual(production, preview);
+    assert.notEqual(production, development);
+    assert.notEqual(preview, development);
+    assert.notEqual(production, unset);
+  } finally {
+    restoreEnv("VERCEL_ENV", previousEnv);
+  }
+});
+
+test("production ignores a fixture snapshot in the cache and returns 503 when no other snapshot exists", async () => {
+  const previousKey = process.env.UPTIMEROBOT_API_KEY;
+  const previousEnv = process.env.VERCEL_ENV;
+  process.env.UPTIMEROBOT_API_KEY = INVENTED_UPTIMEROBOT_KEY;
+  process.env.VERCEL_ENV = "production";
+  status.resetStatusCache();
+  const original = globalThis.fetch;
+  const originalNow = Date.now;
+  Date.now = () => Date.parse("2026-12-29T18:00:00.000Z");
+  const snapshot = await importRepo("lib/status/snapshot.ts");
+  const fixture = await importRepo("lib/status/fixture.ts");
+  const { getCache } = await import("@vercel/functions");
+  const memory = (globalThis as typeof globalThis & {
+    [key: symbol]: { generation: number; record: unknown };
+  })[Symbol.for("fields.status.snapshot")];
+  const fixturePage = fixture.fixturePageModel(new Date("2026-12-29T18:00:00.000Z"));
+  const planted = {
+    generation: memory?.generation ?? 0,
+    savedAt: Date.now(),
+    page: fixturePage,
+  };
+  await getCache().set(snapshotKeyFromModule(snapshot), planted, { ttl: 60, name: "planted-fixture" });
+  await getCache().set("fields.status.lastGood.v1", planted, { ttl: 60, name: "planted-fixture-legacy" });
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    if (String(input).includes("uptimerobot.com")) throw new TypeError("fetch failed");
+    return jsonResponse({ status: "up" });
+  }) as typeof fetch;
+  try {
+    const result = await getStatus();
+    assert.equal(result.status, 503, "production served a fixture snapshot");
+    assert.equal(result.json.error, "Status is temporarily unavailable.");
+    assert.equal(result.json.source, undefined);
+    const html = await renderStatusPage();
+    assert.equal(html.includes("Status is temporarily unavailable."), true);
+    assert.equal(/uptimerobot/i.test(html), false, "status page contains UptimeRobot");
+  } finally {
+    globalThis.fetch = original;
+    Date.now = originalNow;
+    restoreEnv("UPTIMEROBOT_API_KEY", previousKey);
+    restoreEnv("VERCEL_ENV", previousEnv);
+    status.resetStatusCache();
+  }
+});
+
+test("stale reads do not overwrite the stored snapshot, and a saved snapshot keeps its original flags", async () => {
+  const previousKey = process.env.UPTIMEROBOT_API_KEY;
+  const previousEnv = process.env.VERCEL_ENV;
+  process.env.UPTIMEROBOT_API_KEY = INVENTED_UPTIMEROBOT_KEY;
+  process.env.VERCEL_ENV = "production";
+  status.resetStatusCache();
+  const original = globalThis.fetch;
+  const originalNow = Date.now;
+  let nowMs = Date.parse("2026-12-29T18:00:00.000Z");
+  Date.now = () => nowMs;
+  let vendorMode: "ok" | "fail" = "ok";
+  let healthMode: "ok" | "fail" = "ok";
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.includes("uptimerobot.com")) {
+      if (vendorMode === "fail") throw new TypeError("fetch failed");
+      return jsonResponse(uptimeRobotFixture);
+    }
+    if (healthMode === "fail") throw new TypeError("health fetch failed");
+    return jsonResponse({ status: "up" });
+  }) as typeof fetch;
+  const snapshot = await importRepo("lib/status/snapshot.ts");
+  try {
+    const fresh = await getStatus();
+    assert.equal(fresh.status, 200);
+    assert.equal(fresh.json.stale, false);
+    const storedFresh = await snapshot.readStatusSnapshot();
+    assert.equal(storedFresh?.stale, false, "saved snapshot rewrote the original stale flag");
+    assert.equal(storedFresh?.source, "live");
+    const storedCheckedAt = storedFresh?.checkedAt;
+    const storedMonitors = JSON.stringify(storedFresh?.monitors);
+
+    nowMs += 61_000;
+    healthMode = "fail";
+    const healthMiss = await getStatus();
+    assert.equal(healthMiss.status, 200);
+    assert.equal(healthMiss.json.stale, false, "a health fetch failure must not mark the page stale");
+    const storedAfterHealthMiss = await snapshot.readStatusSnapshot();
+    assert.equal(storedAfterHealthMiss?.stale, false, "saved snapshot rewrote the original stale flag");
+    assert.equal(storedAfterHealthMiss?.checkedAt, healthMiss.json.checkedAt);
+
+    nowMs += 61_000;
+    vendorMode = "fail";
+    const vendorFail = await getStatus();
+    assert.equal(vendorFail.status, 200);
+    assert.equal(vendorFail.json.stale, true);
+    const storedAfterVendorFail = await snapshot.readStatusSnapshot();
+    assert.equal(storedAfterVendorFail?.stale, false, "vendor fetch failure overwrote the stored snapshot");
+    assert.equal(storedAfterVendorFail?.checkedAt, healthMiss.json.checkedAt);
+
+    status.resetStatusCache();
+    vendorMode = "ok";
+    healthMode = "ok";
+    const freshAgain = await getStatus();
+    assert.equal(freshAgain.status, 200);
+    assert.equal(freshAgain.json.stale, false);
+    const storedAgain = await snapshot.readStatusSnapshot();
+    const storedAgainCheckedAt = storedAgain?.checkedAt;
+    nowMs += 16 * 60 * 1000;
+    const aged = await getStatus();
+    assert.equal(aged.status, 200);
+    assert.equal(aged.json.stale, true, "data-age stale read was not stale");
+    const storedAged = await snapshot.readStatusSnapshot();
+    assert.equal(storedAged?.stale, false, "data-age stale read overwrote the stored snapshot");
+    assert.equal(storedAged?.checkedAt, storedAgainCheckedAt);
+    assert.equal(storedFresh?.checkedAt, storedCheckedAt);
+    assert.equal(JSON.stringify(storedFresh?.monitors), storedMonitors);
+  } finally {
+    globalThis.fetch = original;
+    Date.now = originalNow;
+    restoreEnv("UPTIMEROBOT_API_KEY", previousKey);
+    restoreEnv("VERCEL_ENV", previousEnv);
     status.resetStatusCache();
   }
 });

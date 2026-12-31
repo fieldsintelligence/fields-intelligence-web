@@ -7,6 +7,7 @@ import {
   STATUS_MONITORS,
 } from "./monitors";
 import type { StatusSource } from "./source";
+import { readStatusSnapshot, resetStatusSnapshot, writeStatusSnapshot } from "./snapshot";
 import { uptimeRobotV2Source } from "./uptimerobot-v2";
 
 type CacheEntry = {
@@ -47,10 +48,14 @@ export function resetStatusCache(): void {
   shared.lastGood = null;
   shared.inFlight = null;
   shared.failureUntil = 0;
+  resetStatusSnapshot();
 }
 
-function readOnlyKey(): string {
-  return process.env.UPTIMEROBOT_API_KEY?.trim() ?? "";
+function statusApiKey(): string {
+  if (process.env.VERCEL_ENV === "production") {
+    return process.env.UPTIMEROBOT_API_KEY?.trim() ?? "";
+  }
+  return process.env.UPTIMEROBOT_PREVIEW_API_KEY?.trim() ?? "";
 }
 
 function fixtureAllowed(): boolean {
@@ -111,17 +116,30 @@ async function pageFromUptimeRobot(payload: unknown, now: Date): Promise<StatusP
   return withUnknownHealth(mapped, failedUrls);
 }
 
+function serveStale(shared: SharedStatus, page: StatusPageModel, ttlMs: number): StatusPageModel {
+  const stale = { ...page, stale: true };
+  shared.lastGood = stale;
+  shared.cache = { expiresAt: Date.now() + ttlMs, payload: stale };
+  return stale;
+}
+
+async function staleOrUnavailable(shared: SharedStatus, ttlMs: number): Promise<StatusPageModel> {
+  if (shared.lastGood) return serveStale(shared, shared.lastGood, ttlMs);
+  const snapshot = await readStatusSnapshot();
+  if (snapshot) return serveStale(shared, snapshot, ttlMs);
+  shared.failureUntil = Date.now() + STATUS_FAILURE_CACHE_MS;
+  throw new Error("status unavailable");
+}
+
 async function loadFresh(): Promise<StatusPageModel> {
   const shared = store();
-  const apiKey = readOnlyKey();
+  const apiKey = statusApiKey();
   const now = new Date(Date.now());
   if (!apiKey) {
     if (!fixtureAllowed()) {
-      if (shared.lastGood) {
-        const stale = { ...shared.lastGood, stale: true };
-        shared.cache = { expiresAt: Date.now() + STATUS_FAILURE_CACHE_MS, payload: stale };
-        return stale;
-      }
+      if (shared.lastGood) return serveStale(shared, shared.lastGood, STATUS_FAILURE_CACHE_MS);
+      const snapshot = await readStatusSnapshot();
+      if (snapshot) return serveStale(shared, snapshot, STATUS_FAILURE_CACHE_MS);
       throw new Error("status unavailable");
     }
     return fixturePageModel(now);
@@ -136,7 +154,9 @@ async function loadFresh(): Promise<StatusPageModel> {
     return page;
   }
 
-  if (shared.failureUntil > Date.now() && !shared.lastGood) throw new Error("status unavailable");
+  if (shared.failureUntil > Date.now() && !shared.lastGood) {
+    return staleOrUnavailable(shared, STATUS_CACHE_MS);
+  }
 
   try {
     const payload = await source.readMonitors(apiKey, now);
@@ -149,15 +169,13 @@ async function loadFresh(): Promise<StatusPageModel> {
     } else if (!shared.lastGood) {
       shared.lastGood = page;
     }
+    // Health misses no longer make a read stale. Save only a non-stale live
+    // read, keeping that read's original flags. Vendor fetch failures never
+    // reach this write, and data-age stale reads are not saved.
+    if (!page.stale) await writeStatusSnapshot(page);
     return page;
   } catch {
-    if (shared.lastGood) {
-      const stale = { ...shared.lastGood, stale: true };
-      shared.cache = { expiresAt: Date.now() + STATUS_CACHE_MS, payload: stale };
-      return stale;
-    }
-    shared.failureUntil = Date.now() + STATUS_FAILURE_CACHE_MS;
-    throw new Error("status unavailable");
+    return staleOrUnavailable(shared, STATUS_CACHE_MS);
   }
 }
 
