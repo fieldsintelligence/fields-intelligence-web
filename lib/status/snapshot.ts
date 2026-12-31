@@ -131,12 +131,14 @@ export async function writeStatusSnapshot(page: StatusPageModel): Promise<void> 
         ttl: STATUS_SNAPSHOT_TTL_SECONDS,
         name: key,
       });
+      console.info("status snapshot written");
       return;
     } catch {
       // Fall through to the Data Cache when Runtime Cache rejects the write.
     }
   }
   await writeDataCache(record);
+  console.info("status snapshot written");
 }
 
 export async function readStatusSnapshot(): Promise<StatusPageModel | null> {
