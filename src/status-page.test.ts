@@ -502,3 +502,62 @@ test("state labels include truncated all-time uptime except when the monitor is 
   assert.ok(upLabel, "Up label paragraph is missing");
   assert.equal(upLabel[1].includes("text-[#"), false, "uptime label should not carry a state color class");
 });
+
+test("each card renders the per-monitor Checked time under the uptime label", () => {
+  const model = fixturePageModel();
+  const checkedAt = "2026-12-31T16:10:00.000Z";
+  const next = {
+    ...model,
+    monitors: model.monitors.map((monitor: { name: string }, index: number) =>
+      index === 0 ? { ...monitor, lastCheckedAt: checkedAt } : { ...monitor, lastCheckedAt: null },
+    ),
+  };
+  const html = renderToStaticMarkup(React.createElement(StatusBoard, { initial: next }));
+  const visible = visibleText(html);
+  const utc = utcCheckedText(checkedAt);
+  assert.ok(visible.includes(`Checked ${utc}`), `card is missing the per-monitor Checked time: ${visible}`);
+  assert.ok(visible.includes("Checked —"), "a null lastCheckedAt must render Checked —");
+  const publicRow = html.split("data-monitor-row").find((row: string) => row.includes("Public site"));
+  assert.ok(publicRow, "Public site row is missing");
+  const uptimeAt = publicRow.indexOf("Uptime:");
+  const checkedAtIndex = publicRow.indexOf("Checked");
+  assert.ok(uptimeAt >= 0 && checkedAtIndex > uptimeAt, "Checked time is not under the uptime label");
+});
+
+test("the page-wide Last checked line is gone", () => {
+  const model = fixturePageModel();
+  const html = renderToStaticMarkup(React.createElement(StatusBoard, { initial: model }));
+  const visible = visibleText(html);
+  const board = read("components/StatusBoard.tsx");
+  assert.equal(visible.includes("Last checked"), false, "page-wide Last checked line is still rendered");
+  assert.equal(board.includes("Last checked"), false, "StatusBoard still has the page-wide Last checked line");
+  assert.ok(visible.includes(HISTORY_LINE_2), "fixed history note was changed");
+});
+
+test("a fresh build with old samples shows the stale banner", async () => {
+  const { mapUptimeRobotToPage } = await importRepo("lib/status/map.ts");
+  const now = new Date("2026-12-31T17:39:00.000Z");
+  const oldSample = now.getTime() / 1000 - 2 * 3600;
+  const page = mapUptimeRobotToPage(
+    {
+      stat: "ok",
+      monitors: [
+        {
+          friendly_name: "Public site",
+          url: "https://fieldsintelligence.com/",
+          status: 2,
+          custom_uptime_ranges: "100.000",
+          response_times: [{ datetime: oldSample, value: 42 }],
+        },
+      ],
+    },
+    { now, health: {}, stale: false, source: "uptimerobot" },
+  );
+  assert.equal(page.checkedAt, now.toISOString());
+  assert.equal(page.stale, true);
+  const html = renderToStaticMarkup(React.createElement(StatusBoard, { initial: page }));
+  assert.ok(
+    html.includes("The latest check did not complete. Some readings may be out of date."),
+    "fresh build with old samples did not show the stale banner",
+  );
+});

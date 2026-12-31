@@ -18,6 +18,7 @@ type Monitor = {
   name: string;
   state: string;
   averageResponseMs: number | null;
+  lastCheckedAt: string | null;
   days: Day[];
 };
 type Page = {
@@ -910,4 +911,91 @@ test("daily bar values and the all-time label share truncateUptimePercent", () =
   assert.match(mapSrc, /allTimeUptimeFromLogs/);
   assert.equal(typeof STATUS_LOGS_LIMIT, "number");
   assert.equal(STATUS_LOGS_LIMIT >= 100, true);
+});
+
+// #116. Per-monitor lastCheckedAt is the max response_times datetime, and the
+// stale flag also follows data age.
+
+const LAST_CHECKED_NOW = new Date("2026-12-31T17:39:00.000Z");
+const UNSORTED_FIRST = 1767115200;
+const UNSORTED_MAX = 1767116400;
+const UNSORTED_MID = 1767115500;
+
+function lastCheckedPage(
+  monitors: Record<string, unknown>[],
+  now = LAST_CHECKED_NOW,
+  stale = false,
+): Page {
+  return mapUptimeRobotToPage(
+    { stat: "ok", monitors },
+    { now, health: {}, stale, source: "uptimerobot" },
+  ) as Page;
+}
+
+function publicSiteMonitor(response_times?: { datetime: number; value: number }[]): Record<string, unknown> {
+  return {
+    friendly_name: "Public site",
+    url: "https://fieldsintelligence.com/",
+    status: 2,
+    custom_uptime_ranges: "100.000",
+    ...(response_times === undefined ? {} : { response_times }),
+  };
+}
+
+test("lastCheckedAt equals the max datetime from an unsorted samples fixture", () => {
+  const page = lastCheckedPage([
+    publicSiteMonitor([
+      { datetime: UNSORTED_FIRST, value: 1027 },
+      { datetime: UNSORTED_MAX, value: 623 },
+      { datetime: UNSORTED_MID, value: 79 },
+    ]),
+  ]);
+  const site = page.monitors.find((monitor) => monitor.name === "Public site");
+  const expected = new Date(UNSORTED_MAX * 1000).toISOString();
+  const firstIso = new Date(UNSORTED_FIRST * 1000).toISOString();
+  assert.equal(site?.lastCheckedAt, expected);
+  assert.notEqual(site?.lastCheckedAt, firstIso, "lastCheckedAt used the first sample, not the max datetime");
+  assert.notEqual(site?.lastCheckedAt, LAST_CHECKED_NOW.toISOString(), "lastCheckedAt used the build time");
+  assert.equal(page.checkedAt, LAST_CHECKED_NOW.toISOString());
+});
+
+test("lastCheckedAt is null when a monitor has no response_times samples", () => {
+  const missing = lastCheckedPage([publicSiteMonitor()]);
+  assert.equal(missing.monitors.find((monitor) => monitor.name === "Public site")?.lastCheckedAt, null);
+
+  const empty = lastCheckedPage([publicSiteMonitor([])]);
+  assert.equal(empty.monitors.find((monitor) => monitor.name === "Public site")?.lastCheckedAt, null);
+
+  const absent = lastCheckedPage([]);
+  assert.equal(absent.monitors.every((monitor) => monitor.lastCheckedAt === null), true);
+});
+
+test("a fresh build with old samples shows the stale banner flag", () => {
+  const nowSeconds = LAST_CHECKED_NOW.getTime() / 1000;
+  const oldSample = nowSeconds - 2 * 3600;
+  const page = lastCheckedPage(
+    [publicSiteMonitor([{ datetime: oldSample, value: 42 }])],
+    LAST_CHECKED_NOW,
+    false,
+  );
+  assert.equal(page.checkedAt, LAST_CHECKED_NOW.toISOString());
+  assert.equal(page.monitors.find((monitor) => monitor.name === "Public site")?.lastCheckedAt, new Date(oldSample * 1000).toISOString());
+  assert.equal(page.stale, true, "old samples on a fresh build must mark the page stale");
+});
+
+test("all-null monitors fall back to checkedAt for data-age stale", () => {
+  const page = lastCheckedPage([], LAST_CHECKED_NOW, false);
+  assert.equal(page.monitors.every((monitor) => monitor.lastCheckedAt === null), true);
+  assert.equal(page.checkedAt, LAST_CHECKED_NOW.toISOString());
+  assert.equal(page.stale, false, "all-null lastCheckedAt must fall back to the fresh checkedAt");
+});
+
+test("fetch-failure stale stays true when samples are fresh", () => {
+  const nowSeconds = LAST_CHECKED_NOW.getTime() / 1000;
+  const page = lastCheckedPage(
+    [publicSiteMonitor([{ datetime: nowSeconds - 60, value: 42 }])],
+    LAST_CHECKED_NOW,
+    true,
+  );
+  assert.equal(page.stale, true);
 });
