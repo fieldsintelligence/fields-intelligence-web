@@ -42,7 +42,7 @@ test("status page states the model latency line and refreshes from /api/status",
   );
   assert.ok(board.includes("/api/status"), "board does not fetch /api/status");
   assert.ok(board.includes("60000") || board.includes("60_000"), "board does not refresh every 60 s");
-  assert.ok(board.includes("Checked"), "board does not show the per-monitor Checked time");
+  assert.ok(board.includes("Checked:"), "board does not show the per-monitor Checked: label");
 });
 
 function visibleText(html: string): string {
@@ -463,7 +463,7 @@ test("mocked /api/status payload renders eight labeled rows", () => {
   assert.ok(text.includes("Up"), "missing Up label");
   assert.ok(text.includes("Down"), "missing Down label");
   assert.ok(text.includes("Standby"), "missing Standby label");
-  assert.ok(text.includes("Checked"), "missing per-monitor Checked time");
+  assert.ok(text.includes("Checked:"), "missing per-monitor Checked: time");
   assert.ok(text.includes(MODEL_LINE), "missing model latency line");
   assert.ok(text.includes("fixture") || text.includes("Preview data"), "fixture source is not labeled");
   const rows = html.match(/data-monitor-row/g) ?? [];
@@ -538,8 +538,10 @@ test("each card renders the per-monitor Checked time under the uptime label", ()
   const html = renderToStaticMarkup(React.createElement(StatusBoard, { initial: next }));
   const visible = visibleText(html);
   const utc = utcCheckedText(checkedAt);
-  assert.ok(visible.includes(`Checked ${utc}`), `card is missing the per-monitor Checked time: ${visible}`);
-  assert.ok(visible.includes("Checked —"), "a null lastCheckedAt must render Checked —");
+  assert.ok(visible.includes(`Checked: ${utc}`), `card is missing the per-monitor Checked: time: ${visible}`);
+  assert.ok(visible.includes("Checked: —"), "a null lastCheckedAt must render Checked: —");
+  assert.equal(visible.includes(`Checked ${utc}`), false, "card still uses the old Checked label without a colon");
+  assert.equal(visible.includes("Checked —"), false, "null lastCheckedAt still uses the old Checked — label");
   const publicRow = html.split("data-monitor-row").find((row: string) => row.includes("Public site"));
   assert.ok(publicRow, "Public site row is missing");
   const uptimeAt = publicRow.indexOf("Uptime:");

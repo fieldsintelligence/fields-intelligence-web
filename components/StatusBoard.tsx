@@ -112,10 +112,10 @@ function LastChecked({ iso }: { iso: string }) {
 }
 
 function MonitorChecked({ iso }: { iso: string | null }) {
-  if (!iso) return <>Checked —</>;
+  if (!iso) return <>Checked: —</>;
   return (
     <>
-      Checked <LastChecked iso={iso} />
+      Checked: <LastChecked iso={iso} />
     </>
   );
 }
