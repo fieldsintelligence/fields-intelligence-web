@@ -155,6 +155,18 @@ test("no-data bars keep row length with a transparent fill, thin outline, and No
   assert.match(board, /No data/);
 });
 
+test("daily bar rows never scroll sideways", () => {
+  // A 1px rounding overflow showed a horizontal scrollbar under the 90 bars.
+  const model = fixturePageModel();
+  const html = renderToStaticMarkup(React.createElement(StatusBoard, { initial: model }));
+  const rows = html.match(/<ol[^>]*aria-label="Daily uptime"[^>]*>/g) ?? [];
+  assert.ok(rows.length > 0, "fixture page is missing daily bar rows");
+  for (const tag of rows) {
+    assert.match(tag, /overflow-hidden/, `bar row can scroll: ${tag}`);
+    assert.equal(/overflow-(x-|y-)?(auto|scroll)/.test(tag), false, `bar row can scroll: ${tag}`);
+  }
+});
+
 test("status dots are 14 to 16 px and standby uses a light grey with a darker ring", () => {
   const board = read("components/StatusBoard.tsx");
   assert.match(board, /h-4 w-4|h-\[1[4-6]px\] w-\[1[4-6]px\]/, "status dot is not 14-16px");
