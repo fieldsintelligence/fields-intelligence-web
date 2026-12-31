@@ -12,6 +12,7 @@
 // Only the values are invented. This is not live account data.
 
 export const FIXTURE_NOW_ISO = "2026-12-29T18:00:00.000Z";
+const FIXTURE_NOW_UNIX = Date.parse(FIXTURE_NOW_ISO) / 1000;
 
 export const INVENTED_UPTIMEROBOT_KEY = "u900001-inventedfixturekey0001";
 
@@ -52,9 +53,9 @@ function monitor(input: {
     custom_uptime_ranges: input.custom_uptime_ranges,
     all_time_uptime_ratio: input.all_time_uptime_ratio,
     response_times: [
-      { datetime: 1767023700, value: input.responseMs + 17 },
-      { datetime: 1767024000, value: input.responseMs },
-      { datetime: 1767023850, value: input.responseMs + 8 },
+      { datetime: FIXTURE_NOW_UNIX - 600, value: input.responseMs + 17 },
+      { datetime: FIXTURE_NOW_UNIX, value: input.responseMs },
+      { datetime: FIXTURE_NOW_UNIX - 300, value: input.responseMs + 8 },
     ],
   };
 }

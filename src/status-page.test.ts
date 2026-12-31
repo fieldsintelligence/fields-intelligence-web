@@ -18,7 +18,7 @@ const { renderToStaticMarkup } = require("react-dom/server");
 const { fixturePageModel } = await importRepo("lib/status/fixture.ts");
 const { StatusBoard } = await importRepo("components/StatusBoard.tsx");
 
-const MODEL_LINE = "For models, latency is not inference speed.";
+const MODEL_LINE = "For models, latency is unrelated to inference speed.";
 
 test("footer Status link is the absolute /status URL", () => {
   const site = read("lib/site.ts");
@@ -37,12 +37,12 @@ test("status page states the model latency line and refreshes from /api/status",
   assert.ok(board.includes(MODEL_LINE), "missing the model latency explanation");
   assert.match(
     board,
-    /behind the \\"last checked\\" time\./,
-    "history line 2 quotes are not escaped in the StatusBoard source",
+    /as of the \\"last checked\\" time/,
+    "history paragraph 2 quotes are not escaped in the StatusBoard source",
   );
   assert.ok(board.includes("/api/status"), "board does not fetch /api/status");
   assert.ok(board.includes("60000") || board.includes("60_000"), "board does not refresh every 60 s");
-  assert.ok(board.includes("Last checked"), "board does not show Last checked");
+  assert.ok(board.includes("Checked:"), "board does not show the per-monitor Checked: label");
 });
 
 function visibleText(html: string): string {
@@ -194,35 +194,45 @@ test("standby history bars render as up green", () => {
   }
 });
 
-const HISTORY_LINE_1 = "Daily uptime for the last 90 days.";
+const HISTORY_LINE_1 =
+  "Daily uptime for the last 90 days, where status is captured every 5 minutes and refreshed here every minute.";
 const HISTORY_LINE_2 =
-  'Status is captured every 5 minutes and refreshed here every minute. Status should be no more than 6 minutes behind the "last checked" time.';
-const HISTORY_LINE_3 = "For models, latency is not inference speed.";
+  'Statuses shown below are reported as of the "last checked" time, and may be delayed up to an additional 60 seconds. For models, latency is unrelated to inference speed.';
 
-test("status page shows the three history lines, with the third in italics", () => {
+test("status page shows the two history paragraphs, with the second in italics", () => {
   const model = fixturePageModel();
   const html = renderToStaticMarkup(React.createElement(StatusBoard, { initial: model }));
   const decoded = html.replace(/&quot;/g, '"');
-  assert.ok(decoded.includes(HISTORY_LINE_1), "missing history line 1");
-  assert.ok(decoded.includes(HISTORY_LINE_2), "missing history line 2");
-  assert.ok(decoded.includes('"last checked"'), "history line 2 is missing the straight quotes around last checked");
+  assert.ok(decoded.includes(HISTORY_LINE_1), "missing history paragraph 1");
+  assert.ok(decoded.includes(HISTORY_LINE_2), "missing history paragraph 2");
+  assert.ok(decoded.includes('"last checked"'), "history paragraph 2 is missing the straight quotes around last checked");
   assert.equal(
-    decoded.includes("Service updates are captured every 5 minutes. Updates are polled every 60 seconds, for a maximum delay of 6 minutes."),
+    decoded.includes("Daily uptime for the last 90 days."),
+    false,
+    "old history line 1 is still present",
+  );
+  assert.equal(
+    decoded.includes('Status should be no more than 6 minutes behind the "last checked" time.'),
     false,
     "old history line 2 is still present",
   );
-  assert.ok(decoded.includes(HISTORY_LINE_3), "missing history line 3");
-  const italic = html.match(/<(em|i)\b[^>]*>\s*For models, latency is not inference speed\.\s*<\/\1>/);
-  const italicClass = /<(?:p|span|div)\b[^>]*class="[^"]*\bitalic\b[^"]*"[^>]*>\s*For models, latency is not inference speed\./.test(
-    html,
+  assert.equal(
+    decoded.includes("For models, latency is not inference speed."),
+    false,
+    "old history line 3 is still present",
   );
-  assert.ok(italic || italicClass, "history line 3 is not rendered in italics");
-  assert.equal(html.includes("For models latency is not inference speed."), false, "history line 3 is missing the comma after models");
+  const italic = html.match(
+    /<(em|i)\b[^>]*>\s*Statuses shown below are reported as of the (?:"|&quot;)last checked(?:"|&quot;) time, and may be delayed up to an additional 60 seconds\. For models, latency is unrelated to inference speed\.\s*<\/\1>/,
+  );
+  const italicClass =
+    /<(?:p|span|div)\b[^>]*class="[^"]*\bitalic\b[^"]*"[^>]*>\s*Statuses shown below are reported as of the (?:"|&quot;)last checked(?:"|&quot;) time, and may be delayed up to an additional 60 seconds\. For models, latency is unrelated to inference speed\./.test(
+      html,
+    );
+  assert.ok(italic || italicClass, "history paragraph 2 is not rendered in italics");
   assert.equal(html.includes("For models, the number is the gw1 health route"), false, "old model latency note is still present");
   const line1At = decoded.indexOf(HISTORY_LINE_1);
   const line2At = decoded.indexOf(HISTORY_LINE_2);
-  const line3At = decoded.indexOf(HISTORY_LINE_3);
-  assert.ok(line1At < line2At && line2At < line3At, "history lines are not in order");
+  assert.ok(line1At < line2At, "history paragraphs are not in order");
 });
 
 function utcCheckedText(iso: string): string {
@@ -231,8 +241,14 @@ function utcCheckedText(iso: string): string {
 
 function lastCheckedText(root: ParentNode): string {
   const time = root.querySelector("time");
-  assert.ok(time, "missing Last checked time element");
+  assert.ok(time, "missing Checked time element");
   return time.textContent ?? "";
+}
+
+function fixtureCheckedIso(model: ReturnType<typeof fixturePageModel>): string {
+  const iso = model.monitors[0]?.lastCheckedAt;
+  assert.ok(iso, "fixture monitor is missing lastCheckedAt");
+  return iso;
 }
 
 function installClientGlobals(window: Window & typeof globalThis): void {
@@ -345,9 +361,10 @@ async function mountStatusBoard(model: ReturnType<typeof fixturePageModel>): Pro
 
 test("Last checked uses the browser time zone after mount, including America/Chicago CST", async () => {
   const model = fixturePageModel();
-  const utc = utcCheckedText(model.checkedAt);
+  const checkedIso = fixtureCheckedIso(model);
+  const utc = utcCheckedText(checkedIso);
   const serverHtml = renderToStaticMarkup(React.createElement(StatusBoard, { initial: model }));
-  assert.ok(serverHtml.includes(utc), "server-rendered Last checked is not the UTC fallback");
+  assert.ok(serverHtml.includes(utc), "server-rendered Checked time is not the UTC fallback");
 
   const restoreZone = stubBrowserTimeZone("America/Chicago");
   const originalFetch = globalThis.fetch;
@@ -359,11 +376,17 @@ test("Last checked uses the browser time zone after mount, including America/Chi
   const mounted = await mountStatusBoard(model);
   try {
     const local = lastCheckedText(mounted.document);
-    assert.match(local, /\bCST\b/, `America/Chicago Last checked did not show CST: ${local}`);
-    assert.equal(local.includes("UTC"), false, `America/Chicago Last checked still shows UTC: ${local}`);
-    assert.match(local, /12:00:00/, `America/Chicago Last checked is not 12:00:00: ${local}`);
+    assert.match(local, /\bCST\b/, `America/Chicago Checked time did not show CST: ${local}`);
+    assert.equal(local.includes("UTC"), false, `America/Chicago Checked time still shows UTC: ${local}`);
+    assert.match(local, /12:00:00/, `America/Chicago Checked time is not 12:00:00: ${local}`);
 
-    const refreshed = { ...model, checkedAt: "2026-12-29T19:00:00.000Z" };
+    const refreshed = {
+      ...model,
+      monitors: model.monitors.map((monitor: { lastCheckedAt: string | null }) => ({
+        ...monitor,
+        lastCheckedAt: "2026-12-29T19:00:00.000Z",
+      })),
+    };
     globalThis.fetch = (async () =>
       new Response(JSON.stringify(refreshed), {
         status: 200,
@@ -387,7 +410,7 @@ test("Last checked falls back to UTC when the browser zone is invalid or missing
   assert.match(board, /timeZoneName:\s*["']short["']/);
 
   const model = fixturePageModel();
-  const utc = utcCheckedText(model.checkedAt);
+  const utc = utcCheckedText(fixtureCheckedIso(model));
   const originalFetch = globalThis.fetch;
   globalThis.fetch = (async () =>
     new Response(JSON.stringify(model), {
@@ -440,7 +463,7 @@ test("mocked /api/status payload renders eight labeled rows", () => {
   assert.ok(text.includes("Up"), "missing Up label");
   assert.ok(text.includes("Down"), "missing Down label");
   assert.ok(text.includes("Standby"), "missing Standby label");
-  assert.ok(text.includes("Last checked"), "missing Last checked");
+  assert.ok(text.includes("Checked:"), "missing per-monitor Checked: time");
   assert.ok(text.includes(MODEL_LINE), "missing model latency line");
   assert.ok(text.includes("fixture") || text.includes("Preview data"), "fixture source is not labeled");
   const rows = html.match(/data-monitor-row/g) ?? [];
@@ -501,4 +524,67 @@ test("state labels include truncated all-time uptime except when the monitor is 
   const upLabel = html.match(/<p class="text-sm text-navy">([^<]*Up[^<]*)<\/p>/);
   assert.ok(upLabel, "Up label paragraph is missing");
   assert.equal(upLabel[1].includes("text-[#"), false, "uptime label should not carry a state color class");
+});
+
+test("each card renders the per-monitor Checked time under the uptime label", () => {
+  const model = fixturePageModel();
+  const checkedAt = "2026-12-31T16:10:00.000Z";
+  const next = {
+    ...model,
+    monitors: model.monitors.map((monitor: { name: string }, index: number) =>
+      index === 0 ? { ...monitor, lastCheckedAt: checkedAt } : { ...monitor, lastCheckedAt: null },
+    ),
+  };
+  const html = renderToStaticMarkup(React.createElement(StatusBoard, { initial: next }));
+  const visible = visibleText(html);
+  const utc = utcCheckedText(checkedAt);
+  assert.ok(visible.includes(`Checked: ${utc}`), `card is missing the per-monitor Checked: time: ${visible}`);
+  assert.ok(visible.includes("Checked: —"), "a null lastCheckedAt must render Checked: —");
+  assert.equal(visible.includes(`Checked ${utc}`), false, "card still uses the old Checked label without a colon");
+  assert.equal(visible.includes("Checked —"), false, "null lastCheckedAt still uses the old Checked — label");
+  const publicRow = html.split("data-monitor-row").find((row: string) => row.includes("Public site"));
+  assert.ok(publicRow, "Public site row is missing");
+  const uptimeAt = publicRow.indexOf("Uptime:");
+  const checkedAtIndex = publicRow.indexOf("Checked");
+  assert.ok(uptimeAt >= 0 && checkedAtIndex > uptimeAt, "Checked time is not under the uptime label");
+});
+
+test("the page-wide Last checked line is gone", () => {
+  const model = fixturePageModel();
+  const html = renderToStaticMarkup(React.createElement(StatusBoard, { initial: model }));
+  const visible = visibleText(html);
+  const decoded = html.replace(/&quot;/g, '"');
+  const board = read("components/StatusBoard.tsx");
+  assert.equal(visible.includes("Last checked"), false, "page-wide Last checked line is still rendered");
+  assert.equal(board.includes("Last checked"), false, "StatusBoard still has the page-wide Last checked line");
+  assert.ok(decoded.includes(HISTORY_LINE_1), "history paragraph 1 was changed");
+  assert.ok(decoded.includes(HISTORY_LINE_2), "history paragraph 2 was changed");
+});
+
+test("a fresh build with old samples shows the stale banner", async () => {
+  const { mapUptimeRobotToPage } = await importRepo("lib/status/map.ts");
+  const now = new Date("2026-12-31T17:39:00.000Z");
+  const oldSample = now.getTime() / 1000 - 16 * 60;
+  const page = mapUptimeRobotToPage(
+    {
+      stat: "ok",
+      monitors: [
+        {
+          friendly_name: "Public site",
+          url: "https://fieldsintelligence.com/",
+          status: 2,
+          custom_uptime_ranges: "100.000",
+          response_times: [{ datetime: oldSample, value: 42 }],
+        },
+      ],
+    },
+    { now, health: {}, stale: false, source: "uptimerobot" },
+  );
+  assert.equal(page.checkedAt, now.toISOString());
+  assert.equal(page.stale, true);
+  const html = renderToStaticMarkup(React.createElement(StatusBoard, { initial: page }));
+  assert.ok(
+    html.includes("The latest check did not complete. Some readings may be out of date."),
+    "fresh build with old samples did not show the stale banner",
+  );
 });

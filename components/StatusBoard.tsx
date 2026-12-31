@@ -4,10 +4,10 @@ import { useEffect, useState, useSyncExternalStore } from "react";
 import type { StatusDay, StatusMonitor, StatusPageModel } from "@/lib/status/map";
 import { truncateUptimePercent } from "@/lib/status/uptime";
 
-const HISTORY_LINE_1 = "Daily uptime for the last 90 days.";
+const HISTORY_LINE_1 =
+  "Daily uptime for the last 90 days, where status is captured every 5 minutes and refreshed here every minute.";
 const HISTORY_LINE_2 =
-  "Status is captured every 5 minutes and refreshed here every minute. Status should be no more than 6 minutes behind the \"last checked\" time.";
-const HISTORY_LINE_3 = "For models, latency is not inference speed.";
+  "Statuses shown below are reported as of the \"last checked\" time, and may be delayed up to an additional 60 seconds. For models, latency is unrelated to inference speed.";
 
 const STATE_LABEL: Record<StatusMonitor["state"], string> = {
   up: "Up",
@@ -111,6 +111,15 @@ function LastChecked({ iso }: { iso: string }) {
   return <time dateTime={iso}>{label}</time>;
 }
 
+function MonitorChecked({ iso }: { iso: string | null }) {
+  if (!iso) return <>Checked: —</>;
+  return (
+    <>
+      Checked: <LastChecked iso={iso} />
+    </>
+  );
+}
+
 function DayBars({ days }: { days: StatusDay[] }) {
   return (
     <ol className="flex min-w-0 flex-1 items-end gap-px overflow-hidden" aria-label="Daily uptime">
@@ -164,9 +173,8 @@ export function StatusBoard({ initial }: { initial: StatusPageModel }) {
         </h1>
         <div aria-hidden="true" className="mt-5 h-px w-16 bg-brass" />
         <p className="mt-5 max-w-3xl text-base leading-relaxed text-navy">{HISTORY_LINE_1}</p>
-        <p className="mt-3 max-w-3xl text-base leading-relaxed text-navy">{HISTORY_LINE_2}</p>
         <p className="mt-3 max-w-3xl text-base leading-relaxed text-navy">
-          <em>{HISTORY_LINE_3}</em>
+          <em>{HISTORY_LINE_2}</em>
         </p>
         {model.source === "fixture" ? (
           <p className="mt-4 rounded-lg border border-line bg-cream px-4 py-3 text-sm text-navy" role="status">
@@ -178,9 +186,6 @@ export function StatusBoard({ initial }: { initial: StatusPageModel }) {
             The latest check did not complete. Some readings may be out of date.
           </p>
         ) : null}
-        <p className="mt-4 text-sm text-navy">
-          Last checked <LastChecked iso={model.checkedAt} />
-        </p>
         <ul className="mt-8 space-y-4">
           {model.monitors.map((monitor) => {
             const latency = latencyTone(monitor.averageResponseMs);
@@ -203,6 +208,9 @@ export function StatusBoard({ initial }: { initial: StatusPageModel }) {
                     <div>
                       <p className="font-medium text-navy">{monitor.name}</p>
                       <p className="text-sm text-navy">{stateLabel(monitor)}</p>
+                      <p className="text-sm text-navy">
+                        <MonitorChecked iso={monitor.lastCheckedAt} />
+                      </p>
                     </div>
                   </div>
                   <p className={`shrink-0 whitespace-nowrap text-2xl font-bold tabular-nums ${latency.className}`}>
