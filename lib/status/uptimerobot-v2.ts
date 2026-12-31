@@ -1,5 +1,5 @@
 import { dailyUptimeRanges } from "./map";
-import { STATUS_FETCH_TIMEOUT_MS } from "./monitors";
+import { STATUS_FETCH_TIMEOUT_MS, STATUS_LOGS_LIMIT } from "./monitors";
 import { parseGetMonitorsResponse } from "./schema";
 import type { StatusSource } from "./source";
 
@@ -9,15 +9,29 @@ if (typeof window !== "undefined") {
 
 const UPTIMEROBOT_GET_MONITORS = "https://api.uptimerobot.com/v2/getMonitors";
 
+function vendorFailure(value: unknown): { type: string; parameter: string } | null {
+  if (typeof value !== "object" || value === null) return null;
+  const record = value as { stat?: unknown; error?: unknown };
+  if (record.stat !== "fail") return null;
+  const error = record.error;
+  if (typeof error !== "object" || error === null) return { type: "fail", parameter: "" };
+  const detail = error as { type?: unknown; parameter_name?: unknown };
+  return {
+    type: typeof detail.type === "string" && detail.type.length > 0 ? detail.type : "fail",
+    parameter: typeof detail.parameter_name === "string" ? detail.parameter_name : "",
+  };
+}
+
 export const uptimeRobotV2Source: StatusSource = {
   async readMonitors(apiKey, now) {
     const end = Math.floor(now.getTime() / 1000);
     // A 48 h window stays inside the 7-day API cap and still covers "now"
     // if start/end inherit the account timezone (docs) by up to ±14 h.
     const start = end - 48 * 3600;
-    // Daily bars are rebuilt from state-change logs. 200 events covers 90 days
-    // unless a monitor flaps far more than the 5-minute check interval.
-    const logsStart = end - 90 * 86400;
+    // Omit logs_start_date and logs_end_date. The vendor rejects
+    // logs_start_date=0 as invalid, and omitting the pair returns newest-first
+    // logs up to logs_limit. Completeness is still judged by count == limit
+    // and the oldest log versus create_datetime.
     const body = new URLSearchParams({
       api_key: apiKey,
       format: "json",
@@ -27,10 +41,9 @@ export const uptimeRobotV2Source: StatusSource = {
       response_times_start_date: String(start),
       response_times_end_date: String(end),
       custom_uptime_ranges: dailyUptimeRanges(now),
+      all_time_uptime_ratio: "1",
       logs: "1",
-      logs_limit: "200",
-      logs_start_date: String(logsStart),
-      logs_end_date: String(end),
+      logs_limit: String(STATUS_LOGS_LIMIT),
     });
     const response = await fetch(UPTIMEROBOT_GET_MONITORS, {
       method: "POST",
@@ -40,8 +53,19 @@ export const uptimeRobotV2Source: StatusSource = {
       redirect: "error",
       signal: AbortSignal.timeout(STATUS_FETCH_TIMEOUT_MS),
     });
+    let json: unknown;
+    try {
+      json = await response.json();
+    } catch {
+      throw new Error("uptimerobot unavailable");
+    }
+    const failure = vendorFailure(json);
+    if (failure) {
+      console.error("uptimerobot getMonitors failed", failure.type, failure.parameter);
+      throw new Error("uptimerobot unavailable");
+    }
     if (!response.ok) throw new Error("uptimerobot unavailable");
-    const payload = parseGetMonitorsResponse(await response.json());
+    const payload = parseGetMonitorsResponse(json);
     if (!payload) throw new Error("uptimerobot unavailable");
     return payload;
   },

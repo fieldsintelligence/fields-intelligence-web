@@ -80,7 +80,9 @@ test("latency figure is bold number and ms, with no visible bucket text", () => 
     assert.equal(visible.includes("Under 100 ms"), false, "visible bucket text Under 100 ms");
     assert.equal(visible.includes("Under 300 ms"), false, "visible bucket text Under 300 ms");
     assert.equal(visible.includes("300 ms or slower"), false, "visible bucket text 300 ms or slower");
-    assert.equal(visible.includes("·"), false, "visible latency still includes a bucket separator");
+    assert.equal(latency.inner.includes("·"), false, "latency paragraph still includes a bucket separator");
+    const latencyVisible = visibleText(`<p>${ms} ms${latency.inner}</p>`);
+    assert.equal(latencyVisible.includes("·"), false, "visible latency still includes a bucket separator");
     assert.ok(latency.className.includes("font-bold"), `${ms} ms is not bold`);
     assert.ok(latency.className.includes("text-2xl"), `${ms} ms is not 24px`);
     assert.ok(latency.className.includes(className), `${ms} ms did not use ${className}`);
@@ -448,4 +450,43 @@ test("built homepage footer links to Status, and the /status route is built", { 
   const footer = html.slice(html.indexOf("<footer"), html.indexOf("</footer>"));
   assert.match(footer, /href="https:\/\/fieldsintelligence\.com\/status"/);
   assert.match(footer, />Status</);
+});
+
+test("monitor cards do not show a daily-bars caption", () => {
+  const model = fixturePageModel();
+  const html = renderToStaticMarkup(React.createElement(StatusBoard, { initial: model }));
+  const visible = visibleText(html);
+  assert.equal(/daily bars?/i.test(visible), false, "rendered page still shows a daily-bars caption");
+  assert.equal(/daily bars?/i.test(read("components/StatusBoard.tsx")), false, "StatusBoard still has daily-bars caption text");
+});
+
+function withAllTime(
+  model: ReturnType<typeof fixturePageModel>,
+  name: string,
+  patch: { state?: string; allTimeUptime: number | null },
+) {
+  return {
+    ...model,
+    monitors: model.monitors.map((monitor: { name: string }) =>
+      monitor.name === name ? { ...monitor, ...patch } : monitor,
+    ),
+  };
+}
+
+test("state labels include truncated all-time uptime except when the monitor is unknown", () => {
+  const model = fixturePageModel();
+  const up = withAllTime(model, "Public site", { state: "up", allTimeUptime: 94.6 });
+  const down = withAllTime(up, "fi-auth installer (sh)", { state: "down", allTimeUptime: 94.4 });
+  const standby = withAllTime(down, "fields-sec", { state: "standby", allTimeUptime: 100 });
+  const unknown = withAllTime(standby, "fields-aux", { state: "unknown", allTimeUptime: null });
+  const html = renderToStaticMarkup(React.createElement(StatusBoard, { initial: unknown }));
+  const visible = visibleText(html);
+  assert.ok(visible.includes("Up · Uptime: 94.6%"), `missing Up uptime label: ${visible}`);
+  assert.ok(visible.includes("Down · Uptime: 94.4%"), `missing Down uptime label: ${visible}`);
+  assert.ok(visible.includes("Standby · Uptime: 100.0%"), `missing Standby uptime label: ${visible}`);
+  assert.ok(visible.includes("Unknown"), "unknown state is missing its text label");
+  assert.equal(visible.includes("Unknown · Uptime:"), false, "unknown monitor still shows an uptime label");
+  const upLabel = html.match(/<p class="text-sm text-navy">([^<]*Up[^<]*)<\/p>/);
+  assert.ok(upLabel, "Up label paragraph is missing");
+  assert.equal(upLabel[1].includes("text-[#"), false, "uptime label should not carry a state color class");
 });

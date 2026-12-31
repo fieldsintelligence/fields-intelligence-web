@@ -28,6 +28,7 @@ function monitor(input: {
   status: 2 | 9;
   average_response_time: string;
   custom_uptime_ranges: string;
+  all_time_uptime_ratio: string;
   responseMs: number;
 }) {
   return {
@@ -49,6 +50,7 @@ function monitor(input: {
     is_group_main: 0,
     average_response_time: input.average_response_time,
     custom_uptime_ranges: input.custom_uptime_ranges,
+    all_time_uptime_ratio: input.all_time_uptime_ratio,
     response_times: [
       { datetime: 1767023700, value: input.responseMs + 17 },
       { datetime: 1767024000, value: input.responseMs },
@@ -73,6 +75,7 @@ export const uptimeRobotFixture = {
       status: 2,
       average_response_time: "42.500",
       custom_uptime_ranges: FULL_UP,
+      all_time_uptime_ratio: "100.000",
       responseMs: 42,
     }),
     monitor({
@@ -82,6 +85,7 @@ export const uptimeRobotFixture = {
       status: 2,
       average_response_time: "180.000",
       custom_uptime_ranges: rangesWith({ 88: "99.100" }),
+      all_time_uptime_ratio: "99.960",
       responseMs: 180,
     }),
     monitor({
@@ -91,6 +95,7 @@ export const uptimeRobotFixture = {
       status: 9,
       average_response_time: "410.000",
       custom_uptime_ranges: rangesWith({ 89: "94.200" }),
+      all_time_uptime_ratio: "94.400",
       responseMs: 410,
     }),
     monitor({
@@ -101,6 +106,7 @@ export const uptimeRobotFixture = {
       average_response_time: "88.000",
       // Younger than the window. An empty ratio is this fixture's no-data marker.
       custom_uptime_ranges: rangesWith({ 3: "" }, 12),
+      all_time_uptime_ratio: "100.000",
       responseMs: 88,
     }),
     monitor({
@@ -110,6 +116,7 @@ export const uptimeRobotFixture = {
       status: 2,
       average_response_time: "55.000",
       custom_uptime_ranges: FULL_UP,
+      all_time_uptime_ratio: "100.000",
       responseMs: 55,
     }),
     monitor({
@@ -119,6 +126,7 @@ export const uptimeRobotFixture = {
       status: 2,
       average_response_time: "61.000",
       custom_uptime_ranges: FULL_UP,
+      all_time_uptime_ratio: "100.000",
       responseMs: 61,
     }),
     monitor({
@@ -128,6 +136,7 @@ export const uptimeRobotFixture = {
       status: 2,
       average_response_time: "64.000",
       custom_uptime_ranges: FULL_UP,
+      all_time_uptime_ratio: "100.000",
       responseMs: 64,
     }),
     monitor({
@@ -137,6 +146,7 @@ export const uptimeRobotFixture = {
       status: 2,
       average_response_time: "70.000",
       custom_uptime_ranges: FULL_UP,
+      all_time_uptime_ratio: "100.000",
       responseMs: 70,
     }),
   ],

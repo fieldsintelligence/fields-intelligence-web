@@ -1,5 +1,8 @@
-import { HISTORY_DAYS, STATUS_MONITORS } from "./monitors";
+import { HISTORY_DAYS, STATUS_LOGS_LIMIT, STATUS_MONITORS } from "./monitors";
 import { normalizeMonitorUrl } from "./monitor-url.mjs";
+import { truncateUptimePercent } from "./uptime";
+
+export { truncateUptimePercent };
 
 export type MonitorState = "up" | "down" | "standby" | "unknown";
 
@@ -8,10 +11,14 @@ export type StatusDay = {
   uptime: number | null;
 };
 
+export type AllTimeUptimeSource = "logs" | "vendor";
+
 export type StatusMonitor = {
   name: string;
   state: MonitorState;
   averageResponseMs: number | null;
+  allTimeUptime: number | null;
+  allTimeUptimeSource: AllTimeUptimeSource | null;
   days: StatusDay[];
 };
 
@@ -29,6 +36,7 @@ export type MapOptions = {
   health: Record<string, { status?: string } | undefined>;
   stale: boolean;
   source: "uptimerobot" | "fixture";
+  logsLimit?: number;
 };
 
 type RawMonitor = {
@@ -38,6 +46,7 @@ type RawMonitor = {
   create_datetime?: unknown;
   average_response_time?: unknown;
   custom_uptime_ranges?: unknown;
+  all_time_uptime_ratio?: unknown;
   response_times?: unknown;
   logs?: unknown;
 };
@@ -246,6 +255,61 @@ export function dailyUptimeFromLogs(
   return days;
 }
 
+function parseVendorAllTimeRatio(value: unknown): number | null {
+  if (typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 100) {
+    return truncateUptimePercent(value);
+  }
+  if (typeof value === "string" && value.trim() !== "") {
+    const first = value.trim().split("-")[0] ?? "";
+    const parsed = Number(first);
+    if (Number.isFinite(parsed) && parsed >= 0 && parsed <= 100) return truncateUptimePercent(parsed);
+  }
+  return null;
+}
+
+function logsCoverCreation(logs: unknown, createdUtc: number | null, logsLimit: number): boolean {
+  const parsed = parseLogs(logs);
+  if (!parsed || createdUtc === null) return false;
+  // An empty logs array is a complete history with zero downtime. The vendor
+  // returns that shape for monitors that have never logged an event.
+  if (parsed.length === 0) return true;
+  const oldest = parsed[0]?.datetime;
+  if (typeof oldest !== "number") return false;
+  // A full page of newest logs whose oldest event is after creation may have
+  // dropped earlier downtime, so the all-time figure would be partial.
+  if (parsed.length >= logsLimit && oldest > createdUtc) return false;
+  return true;
+}
+
+// Availability from create_datetime until now. Type-1 down intervals are
+// unavailable. Standby is not a down log, so it counts as available. Type-99
+// paused intervals are removed from both the numerator and the denominator.
+// Reuses the same log interval helpers as dailyUptimeFromLogs.
+export function allTimeUptimeFromLogs(
+  logs: unknown,
+  now: Date,
+  createdUtc: number | null,
+): number | null {
+  const parsed = parseLogs(logs);
+  if (!parsed || createdUtc === null) return null;
+  const nowSeconds = now.getTime() / 1000;
+  if (nowSeconds <= createdUtc) return null;
+  const down = logIntervals(parsed, 1, nowSeconds);
+  const paused = logIntervals(parsed, 99, nowSeconds);
+  const pausedSeconds = intervalsOverlapSeconds(paused, createdUtc, nowSeconds);
+  const observed = nowSeconds - createdUtc - pausedSeconds;
+  if (observed <= 0) return null;
+  const downInWindow = clipIntervals(down, createdUtc, nowSeconds);
+  const pausedInWindow = clipIntervals(paused, createdUtc, nowSeconds);
+  const downSeconds = intervalsOverlapSeconds(
+    subtractIntervals(downInWindow, pausedInWindow),
+    createdUtc,
+    nowSeconds,
+  );
+  const raw = 100 * (1 - Math.min(downSeconds, observed) / observed);
+  return truncateUptimePercent(Math.min(100, Math.max(0, raw)));
+}
+
 function parseDays(ranges: unknown, now: Date, createdUtc: number | null): StatusDay[] {
   const text = typeof ranges === "number" && Number.isFinite(ranges) ? String(ranges) : ranges;
   const parts =
@@ -304,10 +368,33 @@ export function mapUptimeRobotToPage(payload: unknown, options: MapOptions): Sta
     const days = raw
       ? (fromLogs ?? parseDays(raw.custom_uptime_ranges, options.now, createdUtc))
       : parseDays("", options.now, null);
+    const vendorAllTime = raw ? parseVendorAllTimeRatio(raw.all_time_uptime_ratio) : null;
+    let allTimeUptime = vendorAllTime;
+    let allTimeUptimeSource: AllTimeUptimeSource | null = vendorAllTime === null ? null : "vendor";
+    const logsLimit = options.logsLimit ?? STATUS_LOGS_LIMIT;
+    if (raw && logsCoverCreation(raw.logs, createdUtc, logsLimit)) {
+      // WORKAROUND(uptimerobot-alltime-bug): v2 all_time_uptime_ratio read
+      // 100.000 for fields-aux after an 81-minute outage on 2026-12-30, after
+      // the monitor had recovered. Same UptimeRobot support email thread as
+      // uptimerobot-ratio-bug; follow-up sent 2026-12-30 23:52 UTC; no ticket
+      // number. Once fixed, use all_time_uptime_ratio directly (still through
+      // truncateUptimePercent) and delete allTimeUptimeFromLogs.
+      const fromLogsAllTime = allTimeUptimeFromLogs(raw.logs, options.now, createdUtc);
+      if (fromLogsAllTime !== null) {
+        allTimeUptime = fromLogsAllTime;
+        allTimeUptimeSource = "logs";
+      }
+    }
+    if (!raw || state === "unknown") {
+      allTimeUptime = null;
+      allTimeUptimeSource = null;
+    }
     return {
       name: spec.name,
       state,
       averageResponseMs: raw ? newestResponseMs(raw.response_times) : null,
+      allTimeUptime,
+      allTimeUptimeSource,
       days,
     };
   });
