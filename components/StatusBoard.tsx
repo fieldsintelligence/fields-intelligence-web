@@ -113,7 +113,7 @@ function LastChecked({ iso }: { iso: string }) {
 
 function DayBars({ days }: { days: StatusDay[] }) {
   return (
-    <ol className="flex min-w-0 flex-1 items-end gap-px overflow-x-auto" aria-label="Daily uptime">
+    <ol className="flex min-w-0 flex-1 items-end gap-px overflow-hidden" aria-label="Daily uptime">
       {days.map((day) => {
         const tone = barTone(day);
         const percent = day.uptime === null ? "No data" : `${truncateUptimePercent(day.uptime)}%`;
