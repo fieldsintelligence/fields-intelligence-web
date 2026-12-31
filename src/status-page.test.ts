@@ -18,7 +18,7 @@ const { renderToStaticMarkup } = require("react-dom/server");
 const { fixturePageModel } = await importRepo("lib/status/fixture.ts");
 const { StatusBoard } = await importRepo("components/StatusBoard.tsx");
 
-const MODEL_LINE = "For models, latency is not inference speed.";
+const MODEL_LINE = "For models, latency is unrelated to inference speed.";
 
 test("footer Status link is the absolute /status URL", () => {
   const site = read("lib/site.ts");
@@ -37,8 +37,8 @@ test("status page states the model latency line and refreshes from /api/status",
   assert.ok(board.includes(MODEL_LINE), "missing the model latency explanation");
   assert.match(
     board,
-    /behind the \\"last checked\\" time\./,
-    "history line 2 quotes are not escaped in the StatusBoard source",
+    /as of the \\"last checked\\" time/,
+    "history paragraph 2 quotes are not escaped in the StatusBoard source",
   );
   assert.ok(board.includes("/api/status"), "board does not fetch /api/status");
   assert.ok(board.includes("60000") || board.includes("60_000"), "board does not refresh every 60 s");
@@ -194,35 +194,45 @@ test("standby history bars render as up green", () => {
   }
 });
 
-const HISTORY_LINE_1 = "Daily uptime for the last 90 days.";
+const HISTORY_LINE_1 =
+  "Daily uptime for the last 90 days, where status is captured every 5 minutes and refreshed here every minute.";
 const HISTORY_LINE_2 =
-  'Status is captured every 5 minutes and refreshed here every minute. Status should be no more than 6 minutes behind the "last checked" time.';
-const HISTORY_LINE_3 = "For models, latency is not inference speed.";
+  'Statuses shown below are reported as of the "last checked" time, and may be delayed up to an additional 60 seconds. For models, latency is unrelated to inference speed.';
 
-test("status page shows the three history lines, with the third in italics", () => {
+test("status page shows the two history paragraphs, with the second in italics", () => {
   const model = fixturePageModel();
   const html = renderToStaticMarkup(React.createElement(StatusBoard, { initial: model }));
   const decoded = html.replace(/&quot;/g, '"');
-  assert.ok(decoded.includes(HISTORY_LINE_1), "missing history line 1");
-  assert.ok(decoded.includes(HISTORY_LINE_2), "missing history line 2");
-  assert.ok(decoded.includes('"last checked"'), "history line 2 is missing the straight quotes around last checked");
+  assert.ok(decoded.includes(HISTORY_LINE_1), "missing history paragraph 1");
+  assert.ok(decoded.includes(HISTORY_LINE_2), "missing history paragraph 2");
+  assert.ok(decoded.includes('"last checked"'), "history paragraph 2 is missing the straight quotes around last checked");
   assert.equal(
-    decoded.includes("Service updates are captured every 5 minutes. Updates are polled every 60 seconds, for a maximum delay of 6 minutes."),
+    decoded.includes("Daily uptime for the last 90 days."),
+    false,
+    "old history line 1 is still present",
+  );
+  assert.equal(
+    decoded.includes('Status should be no more than 6 minutes behind the "last checked" time.'),
     false,
     "old history line 2 is still present",
   );
-  assert.ok(decoded.includes(HISTORY_LINE_3), "missing history line 3");
-  const italic = html.match(/<(em|i)\b[^>]*>\s*For models, latency is not inference speed\.\s*<\/\1>/);
-  const italicClass = /<(?:p|span|div)\b[^>]*class="[^"]*\bitalic\b[^"]*"[^>]*>\s*For models, latency is not inference speed\./.test(
-    html,
+  assert.equal(
+    decoded.includes("For models, latency is not inference speed."),
+    false,
+    "old history line 3 is still present",
   );
-  assert.ok(italic || italicClass, "history line 3 is not rendered in italics");
-  assert.equal(html.includes("For models latency is not inference speed."), false, "history line 3 is missing the comma after models");
+  const italic = html.match(
+    /<(em|i)\b[^>]*>\s*Statuses shown below are reported as of the (?:"|&quot;)last checked(?:"|&quot;) time, and may be delayed up to an additional 60 seconds\. For models, latency is unrelated to inference speed\.\s*<\/\1>/,
+  );
+  const italicClass =
+    /<(?:p|span|div)\b[^>]*class="[^"]*\bitalic\b[^"]*"[^>]*>\s*Statuses shown below are reported as of the (?:"|&quot;)last checked(?:"|&quot;) time, and may be delayed up to an additional 60 seconds\. For models, latency is unrelated to inference speed\./.test(
+      html,
+    );
+  assert.ok(italic || italicClass, "history paragraph 2 is not rendered in italics");
   assert.equal(html.includes("For models, the number is the gw1 health route"), false, "old model latency note is still present");
   const line1At = decoded.indexOf(HISTORY_LINE_1);
   const line2At = decoded.indexOf(HISTORY_LINE_2);
-  const line3At = decoded.indexOf(HISTORY_LINE_3);
-  assert.ok(line1At < line2At && line2At < line3At, "history lines are not in order");
+  assert.ok(line1At < line2At, "history paragraphs are not in order");
 });
 
 function utcCheckedText(iso: string): string {
@@ -545,7 +555,8 @@ test("the page-wide Last checked line is gone", () => {
   const board = read("components/StatusBoard.tsx");
   assert.equal(visible.includes("Last checked"), false, "page-wide Last checked line is still rendered");
   assert.equal(board.includes("Last checked"), false, "StatusBoard still has the page-wide Last checked line");
-  assert.ok(decoded.includes(HISTORY_LINE_2), "fixed history note was changed");
+  assert.ok(decoded.includes(HISTORY_LINE_1), "history paragraph 1 was changed");
+  assert.ok(decoded.includes(HISTORY_LINE_2), "history paragraph 2 was changed");
 });
 
 test("a fresh build with old samples shows the stale banner", async () => {

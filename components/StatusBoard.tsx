@@ -4,10 +4,10 @@ import { useEffect, useState, useSyncExternalStore } from "react";
 import type { StatusDay, StatusMonitor, StatusPageModel } from "@/lib/status/map";
 import { truncateUptimePercent } from "@/lib/status/uptime";
 
-const HISTORY_LINE_1 = "Daily uptime for the last 90 days.";
+const HISTORY_LINE_1 =
+  "Daily uptime for the last 90 days, where status is captured every 5 minutes and refreshed here every minute.";
 const HISTORY_LINE_2 =
-  "Status is captured every 5 minutes and refreshed here every minute. Status should be no more than 6 minutes behind the \"last checked\" time.";
-const HISTORY_LINE_3 = "For models, latency is not inference speed.";
+  "Statuses shown below are reported as of the \"last checked\" time, and may be delayed up to an additional 60 seconds. For models, latency is unrelated to inference speed.";
 
 const STATE_LABEL: Record<StatusMonitor["state"], string> = {
   up: "Up",
@@ -173,9 +173,8 @@ export function StatusBoard({ initial }: { initial: StatusPageModel }) {
         </h1>
         <div aria-hidden="true" className="mt-5 h-px w-16 bg-brass" />
         <p className="mt-5 max-w-3xl text-base leading-relaxed text-navy">{HISTORY_LINE_1}</p>
-        <p className="mt-3 max-w-3xl text-base leading-relaxed text-navy">{HISTORY_LINE_2}</p>
         <p className="mt-3 max-w-3xl text-base leading-relaxed text-navy">
-          <em>{HISTORY_LINE_3}</em>
+          <em>{HISTORY_LINE_2}</em>
         </p>
         {model.source === "fixture" ? (
           <p className="mt-4 rounded-lg border border-line bg-cream px-4 py-3 text-sm text-navy" role="status">
