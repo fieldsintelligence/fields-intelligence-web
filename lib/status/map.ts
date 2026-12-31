@@ -118,10 +118,8 @@ function newestResponseMs(samples: unknown): number | null {
   return newestResponseSample(samples)?.value ?? null;
 }
 
-// response_times datetime values are treated as real UTC, matching the existing
-// latency mapping and live log measurements. Docs say they inherit the account
-// timezone, but a -360 minute correction would move samples by 6 hours, which
-// does not match the observed 29-33 minute lag on the 48 h window.
+// Live 2026-12-31 probe: windowed response_times datetime values match real UTC
+// with no timezone shift, even though the account timezone is -360.
 function lastCheckedAtFromSamples(samples: unknown): string | null {
   const newest = newestResponseSample(samples);
   if (!newest) return null;

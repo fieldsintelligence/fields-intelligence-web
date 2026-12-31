@@ -685,6 +685,15 @@ test("getMonitors asks for timezone and a recent response_times window", async (
     assert.equal(end - start <= 7 * 86400, true, "response_times window exceeds 7 days");
     assert.equal(end >= now / 1000 - 120, true, "response_times window does not reach now");
     assert.equal(start <= now / 1000 - 3600, true, "response_times window is shorter than 1 hour");
+    const limit = Number(params.get("response_times_limit"));
+    const windowSeconds = end - start;
+    const samplesInWindow = Math.ceil(windowSeconds / 300);
+    assert.equal(Number.isFinite(limit) && limit >= samplesInWindow, true, "response_times_limit must cover every 5-minute sample in the window");
+    assert.equal(limit >= 576, true, "48 h at 12 samples/hour needs at least 576, and the request uses 600");
+    const { RESPONSE_TIMES_LIMIT, RESPONSE_TIMES_WINDOW_HOURS, CHECK_INTERVAL_SECONDS } = await importRepo("lib/status/monitors.ts");
+    const windowSamples = (RESPONSE_TIMES_WINDOW_HOURS * 3600) / CHECK_INTERVAL_SECONDS;
+    assert.equal(RESPONSE_TIMES_LIMIT >= windowSamples, true);
+    assert.equal(limit, RESPONSE_TIMES_LIMIT);
   } finally {
     globalThis.fetch = original;
     Date.now = originalNow;

@@ -1,5 +1,10 @@
 import { dailyUptimeRanges } from "./map";
-import { STATUS_FETCH_TIMEOUT_MS, STATUS_LOGS_LIMIT } from "./monitors";
+import {
+  RESPONSE_TIMES_LIMIT,
+  RESPONSE_TIMES_WINDOW_HOURS,
+  STATUS_FETCH_TIMEOUT_MS,
+  STATUS_LOGS_LIMIT,
+} from "./monitors";
 import { parseGetMonitorsResponse } from "./schema";
 import type { StatusSource } from "./source";
 
@@ -27,7 +32,7 @@ export const uptimeRobotV2Source: StatusSource = {
     const end = Math.floor(now.getTime() / 1000);
     // A 48 h window stays inside the 7-day API cap and still covers "now"
     // if start/end inherit the account timezone (docs) by up to ±14 h.
-    const start = end - 48 * 3600;
+    const start = end - RESPONSE_TIMES_WINDOW_HOURS * 3600;
     // Omit logs_start_date and logs_end_date. The vendor rejects
     // logs_start_date=0 as invalid, and omitting the pair returns newest-first
     // logs up to logs_limit. Completeness is still judged by count == limit
@@ -37,7 +42,9 @@ export const uptimeRobotV2Source: StatusSource = {
       format: "json",
       timezone: "1",
       response_times: "1",
-      response_times_limit: "600",
+      // Windowed samples are oldest-first. 48 h * 12/h = 576, so 600 keeps the
+      // newest checks instead of truncating them.
+      response_times_limit: String(RESPONSE_TIMES_LIMIT),
       response_times_start_date: String(start),
       response_times_end_date: String(end),
       custom_uptime_ranges: dailyUptimeRanges(now),

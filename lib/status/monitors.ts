@@ -14,11 +14,15 @@ export const STATUS_MONITORS: readonly MonitorSpec[] = specs;
 
 export const HISTORY_DAYS = 90;
 export const CHECK_INTERVAL_SECONDS = 300;
-// Data-age stale threshold. A 2026-12-31 read-only probe of the current 48 h
-// response_times window found the newest raw sample about 29-33 minutes old.
-// 45 minutes covers that lag, one 5-minute check interval, minute truncation,
-// and the 60 s cache/refresh, so the banner stays off under normal vendor lag.
-export const STATUS_DATA_STALE_MS = 45 * 60 * 1000;
+// Windowed v2 response_times come back oldest-first, so the limit must cover
+// the whole window: 48 h * 12 samples/hour = 576, and the request uses 600.
+export const RESPONSE_TIMES_WINDOW_HOURS = 48;
+export const RESPONSE_TIMES_LIMIT = 600;
+// Data-age stale threshold. A 2026-12-31 11:47 AM CT live probe of the
+// production request found the newest sample 1.8-5.8 minutes old. 15 minutes
+// covers one 5-minute check interval, minute truncation, STATUS_CACHE_MS
+// (60 s), the 60 s client refresh, and headroom.
+export const STATUS_DATA_STALE_MS = 15 * 60 * 1000;
 export const STATUS_CACHE_MS = 60_000;
 export const STATUS_FAILURE_CACHE_MS = 15_000;
 export const STATUS_FETCH_TIMEOUT_MS = 8_000;

@@ -972,7 +972,7 @@ test("lastCheckedAt is null when a monitor has no response_times samples", () =>
 
 test("a fresh build with old samples shows the stale banner flag", () => {
   const nowSeconds = LAST_CHECKED_NOW.getTime() / 1000;
-  const oldSample = nowSeconds - 2 * 3600;
+  const oldSample = nowSeconds - 16 * 60;
   const page = lastCheckedPage(
     [publicSiteMonitor([{ datetime: oldSample, value: 42 }])],
     LAST_CHECKED_NOW,
@@ -980,7 +980,23 @@ test("a fresh build with old samples shows the stale banner flag", () => {
   );
   assert.equal(page.checkedAt, LAST_CHECKED_NOW.toISOString());
   assert.equal(page.monitors.find((monitor) => monitor.name === "Public site")?.lastCheckedAt, new Date(oldSample * 1000).toISOString());
-  assert.equal(page.stale, true, "old samples on a fresh build must mark the page stale");
+  assert.equal(page.stale, true, "samples older than 15 minutes on a fresh build must mark the page stale");
+});
+
+test("samples within the 15-minute data-age window stay fresh", () => {
+  const nowSeconds = LAST_CHECKED_NOW.getTime() / 1000;
+  const recent = lastCheckedPage(
+    [publicSiteMonitor([{ datetime: nowSeconds - 6 * 60, value: 42 }])],
+    LAST_CHECKED_NOW,
+    false,
+  );
+  assert.equal(recent.stale, false, "a 6-minute-old sample must stay inside the 15-minute threshold");
+  const boundary = lastCheckedPage(
+    [publicSiteMonitor([{ datetime: nowSeconds - 15 * 60, value: 42 }])],
+    LAST_CHECKED_NOW,
+    false,
+  );
+  assert.equal(boundary.stale, false, "a sample exactly 15 minutes old must not trip the banner");
 });
 
 test("all-null monitors fall back to checkedAt for data-age stale", () => {

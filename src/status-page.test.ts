@@ -551,7 +551,7 @@ test("the page-wide Last checked line is gone", () => {
 test("a fresh build with old samples shows the stale banner", async () => {
   const { mapUptimeRobotToPage } = await importRepo("lib/status/map.ts");
   const now = new Date("2026-12-31T17:39:00.000Z");
-  const oldSample = now.getTime() / 1000 - 2 * 3600;
+  const oldSample = now.getTime() / 1000 - 16 * 60;
   const page = mapUptimeRobotToPage(
     {
       stat: "ok",
