@@ -1568,7 +1568,7 @@ test("production ignores a fixture snapshot in the cache and returns 503 when no
   }
 });
 
-test("a fetch-failure-stale read does not overwrite the stored snapshot, and a saved snapshot keeps its original flags", async () => {
+test("stale reads do not overwrite the stored snapshot, and a saved snapshot keeps its original flags", async () => {
   const previousKey = process.env.UPTIMEROBOT_API_KEY;
   const previousEnv = process.env.VERCEL_ENV;
   process.env.UPTIMEROBOT_API_KEY = INVENTED_UPTIMEROBOT_KEY;
@@ -1578,10 +1578,14 @@ test("a fetch-failure-stale read does not overwrite the stored snapshot, and a s
   const originalNow = Date.now;
   let nowMs = Date.parse("2026-12-29T18:00:00.000Z");
   Date.now = () => nowMs;
+  let vendorMode: "ok" | "fail" = "ok";
   let healthMode: "ok" | "fail" = "ok";
   globalThis.fetch = (async (input: RequestInfo | URL) => {
     const url = String(input);
-    if (url.includes("uptimerobot.com")) return jsonResponse(uptimeRobotFixture);
+    if (url.includes("uptimerobot.com")) {
+      if (vendorMode === "fail") throw new TypeError("fetch failed");
+      return jsonResponse(uptimeRobotFixture);
+    }
     if (healthMode === "fail") throw new TypeError("health fetch failed");
     return jsonResponse({ status: "up" });
   }) as typeof fetch;
@@ -1598,24 +1602,39 @@ test("a fetch-failure-stale read does not overwrite the stored snapshot, and a s
 
     nowMs += 61_000;
     healthMode = "fail";
-    const staleRead = await getStatus();
-    assert.equal(staleRead.status, 200);
-    assert.equal(staleRead.json.stale, true);
-    const storedAfterFailure = await snapshot.readStatusSnapshot();
-    assert.equal(storedAfterFailure?.stale, false, "fetch-failure-stale read overwrote the stored snapshot");
-    assert.equal(storedAfterFailure?.checkedAt, storedCheckedAt);
-    assert.equal(JSON.stringify(storedAfterFailure?.monitors), storedMonitors);
+    const healthMiss = await getStatus();
+    assert.equal(healthMiss.status, 200);
+    assert.equal(healthMiss.json.stale, false, "a health fetch failure must not mark the page stale");
+    const storedAfterHealthMiss = await snapshot.readStatusSnapshot();
+    assert.equal(storedAfterHealthMiss?.stale, false, "saved snapshot rewrote the original stale flag");
+    assert.equal(storedAfterHealthMiss?.checkedAt, healthMiss.json.checkedAt);
+
+    nowMs += 61_000;
+    vendorMode = "fail";
+    const vendorFail = await getStatus();
+    assert.equal(vendorFail.status, 200);
+    assert.equal(vendorFail.json.stale, true);
+    const storedAfterVendorFail = await snapshot.readStatusSnapshot();
+    assert.equal(storedAfterVendorFail?.stale, false, "vendor fetch failure overwrote the stored snapshot");
+    assert.equal(storedAfterVendorFail?.checkedAt, healthMiss.json.checkedAt);
 
     status.resetStatusCache();
+    vendorMode = "ok";
     healthMode = "ok";
+    const freshAgain = await getStatus();
+    assert.equal(freshAgain.status, 200);
+    assert.equal(freshAgain.json.stale, false);
+    const storedAgain = await snapshot.readStatusSnapshot();
+    const storedAgainCheckedAt = storedAgain?.checkedAt;
     nowMs += 16 * 60 * 1000;
     const aged = await getStatus();
     assert.equal(aged.status, 200);
     assert.equal(aged.json.stale, true, "data-age stale read was not stale");
     const storedAged = await snapshot.readStatusSnapshot();
-    assert.equal(storedAged?.stale, true, "saved snapshot rewrote the original stale flag");
-    assert.equal(storedAged?.source, "live");
-    assert.equal(storedAged?.checkedAt, aged.json.checkedAt);
+    assert.equal(storedAged?.stale, false, "data-age stale read overwrote the stored snapshot");
+    assert.equal(storedAged?.checkedAt, storedAgainCheckedAt);
+    assert.equal(storedFresh?.checkedAt, storedCheckedAt);
+    assert.equal(JSON.stringify(storedFresh?.monitors), storedMonitors);
   } finally {
     globalThis.fetch = original;
     Date.now = originalNow;

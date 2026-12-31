@@ -104,10 +104,7 @@ function withUnknownHealth(page: StatusPageModel, failedUrls: Set<string>): Stat
   };
 }
 
-async function pageFromUptimeRobot(
-  payload: unknown,
-  now: Date,
-): Promise<{ page: StatusPageModel; fetchFailed: boolean }> {
+async function pageFromUptimeRobot(payload: unknown, now: Date): Promise<StatusPageModel> {
   const { health, failedUrls } = await fetchHealth();
   const mapped = mapUptimeRobotToPage(payload, {
     now,
@@ -116,7 +113,7 @@ async function pageFromUptimeRobot(
     stale: false,
     source: "uptimerobot",
   });
-  return { page: withUnknownHealth(mapped, failedUrls), fetchFailed: failedUrls.size > 0 };
+  return withUnknownHealth(mapped, failedUrls);
 }
 
 function serveStale(shared: SharedStatus, page: StatusPageModel, ttlMs: number): StatusPageModel {
@@ -149,7 +146,7 @@ async function loadFresh(): Promise<StatusPageModel> {
   }
 
   if (shared.urCache && shared.urCache.expiresAt > Date.now()) {
-    const { page } = await pageFromUptimeRobot(shared.urCache.payload, now);
+    const page = await pageFromUptimeRobot(shared.urCache.payload, now);
     if (!page.stale) {
       shared.cache = { expiresAt: shared.urCache.expiresAt, payload: page };
       shared.lastGood = page;
@@ -165,14 +162,17 @@ async function loadFresh(): Promise<StatusPageModel> {
     const payload = await source.readMonitors(apiKey, now);
     shared.urCache = { expiresAt: Date.now() + STATUS_CACHE_MS, payload };
     shared.failureUntil = 0;
-    const { page, fetchFailed } = await pageFromUptimeRobot(payload, now);
+    const page = await pageFromUptimeRobot(payload, now);
     if (!page.stale) {
       shared.cache = { expiresAt: shared.urCache.expiresAt, payload: page };
       shared.lastGood = page;
     } else if (!shared.lastGood) {
       shared.lastGood = page;
     }
-    if (!fetchFailed) await writeStatusSnapshot(page);
+    // Health misses no longer make a read stale. Save only a non-stale live
+    // read, keeping that read's original flags. Vendor fetch failures never
+    // reach this write, and data-age stale reads are not saved.
+    if (!page.stale) await writeStatusSnapshot(page);
     return page;
   } catch {
     return staleOrUnavailable(shared, STATUS_CACHE_MS);
