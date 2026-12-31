@@ -13,6 +13,7 @@ if (typeof window !== "undefined") {
 }
 
 const UPTIMEROBOT_GET_MONITORS = "https://api.uptimerobot.com/v2/getMonitors";
+const RATE_LIMIT_HEADERS = ["x-ratelimit-remaining", "x-ratelimit-limit", "retry-after"] as const;
 
 function vendorFailure(value: unknown): { type: string; parameter: string } | null {
   if (typeof value !== "object" || value === null) return null;
@@ -25,6 +26,30 @@ function vendorFailure(value: unknown): { type: string; parameter: string } | nu
     type: typeof detail.type === "string" && detail.type.length > 0 ? detail.type : "fail",
     parameter: typeof detail.parameter_name === "string" ? detail.parameter_name : "",
   };
+}
+
+function isTimeoutError(error: unknown): boolean {
+  if (typeof error !== "object" || error === null) return false;
+  const name = "name" in error ? String(error.name) : "";
+  return name === "TimeoutError" || name === "AbortError";
+}
+
+function rateLimitDetail(headers: Headers | undefined): string {
+  if (!headers) return "";
+  const parts: string[] = [];
+  for (const name of RATE_LIMIT_HEADERS) {
+    const value = headers.get(name);
+    if (value) parts.push(`${name}=${value}`);
+  }
+  return parts.length > 0 ? ` ${parts.join(" ")}` : "";
+}
+
+function logAdapterFailure(reason: string, headers?: Headers): void {
+  console.error(`status adapter failed: ${reason}${rateLimitDetail(headers)}`);
+}
+
+function unavailable(): never {
+  throw new Error("uptimerobot unavailable");
 }
 
 export const uptimeRobotV2Source: StatusSource = {
@@ -52,28 +77,42 @@ export const uptimeRobotV2Source: StatusSource = {
       logs: "1",
       logs_limit: String(STATUS_LOGS_LIMIT),
     });
-    const response = await fetch(UPTIMEROBOT_GET_MONITORS, {
-      method: "POST",
-      headers: { "content-type": "application/x-www-form-urlencoded" },
-      body,
-      cache: "no-store",
-      redirect: "error",
-      signal: AbortSignal.timeout(STATUS_FETCH_TIMEOUT_MS),
-    });
+    let response: Response;
+    try {
+      response = await fetch(UPTIMEROBOT_GET_MONITORS, {
+        method: "POST",
+        headers: { "content-type": "application/x-www-form-urlencoded" },
+        body,
+        cache: "no-store",
+        redirect: "error",
+        signal: AbortSignal.timeout(STATUS_FETCH_TIMEOUT_MS),
+      });
+    } catch (error) {
+      logAdapterFailure(isTimeoutError(error) ? "timeout" : "network");
+      unavailable();
+    }
+    if (!response.ok) {
+      logAdapterFailure(`HTTP ${response.status}`, response.headers);
+      unavailable();
+    }
     let json: unknown;
     try {
       json = await response.json();
     } catch {
-      throw new Error("uptimerobot unavailable");
+      logAdapterFailure("non-JSON", response.headers);
+      unavailable();
     }
     const failure = vendorFailure(json);
     if (failure) {
-      console.error("uptimerobot getMonitors failed", failure.type, failure.parameter);
-      throw new Error("uptimerobot unavailable");
+      const detail = ["stat:fail", failure.type, failure.parameter].filter((part) => part.length > 0).join(" ");
+      logAdapterFailure(detail, response.headers);
+      unavailable();
     }
-    if (!response.ok) throw new Error("uptimerobot unavailable");
     const payload = parseGetMonitorsResponse(json);
-    if (!payload) throw new Error("uptimerobot unavailable");
+    if (!payload) {
+      logAdapterFailure("non-JSON", response.headers);
+      unavailable();
+    }
     return payload;
   },
 };

@@ -47,13 +47,13 @@ Installs use npm `11.19.1`. The `unrs-resolver@1.12.2` postinstall is explicitly
 
 ## Status page
 
-`/status` shows UptimeRobot checks for the public site, Fields Chat, the fi-auth installers, the gateway, and the model health routes. `/api/status` keeps `UPTIMEROBOT_API_KEY` on the server. When that key is unset in preview or development, the route returns invented fixture data with `source: "fixture"`. Production never serves the fixture.
+`/status` shows UptimeRobot checks for the public site, Fields Chat, the fi-auth installers, the gateway, and the model health routes. `/api/status` keeps `UPTIMEROBOT_API_KEY` on the server in production. Preview and development never read that production key. They use `UPTIMEROBOT_PREVIEW_API_KEY` when it is set, otherwise invented fixture data with `source: "fixture"`. Production never serves the fixture.
 
 Go-live steps are in `docs/status.md`:
 
 1. `UPTIMEROBOT_MAIN_KEY=... npm run uptimerobot:setup`
-2. Set the read-only key as `UPTIMEROBOT_API_KEY` in Vercel env
-3. Redeploy the preview
+2. Set the read-only key as `UPTIMEROBOT_API_KEY` in Vercel env for Production only
+3. Redeploy the preview. Leave `UPTIMEROBOT_PREVIEW_API_KEY` unset to keep fixture preview data
 
 ## Stack
 
