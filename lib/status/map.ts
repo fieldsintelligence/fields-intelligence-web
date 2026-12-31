@@ -391,7 +391,8 @@ export function mapUptimeRobotToPage(payload: unknown, options: MapOptions): Sta
     const raw = byUrl.get(normalizeMonitorUrl(spec.url));
     let state = raw ? baseState(raw.status) : "unknown";
     const health = options.health[spec.url]?.status;
-    if (spec.standbyCapable && state === "up" && health === "standby") state = "standby";
+    if (spec.standbyCapable && health === "down") state = "down";
+    else if (spec.standbyCapable && state === "up" && health === "standby") state = "standby";
     const createdUtc = raw ? creationCutoff(raw.create_datetime, timezone) : null;
     // WORKAROUND(uptimerobot-ratio-bug): v2 custom_uptime_ranges and
     // all_time_uptime_ratio return 0.000 for every range, including ranges

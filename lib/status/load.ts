@@ -72,13 +72,13 @@ async function fetchHealth(): Promise<{
           cache: "no-store",
           signal: AbortSignal.timeout(STATUS_FETCH_TIMEOUT_MS),
         });
-        if (!response.ok) {
-          failedUrls.add(monitor.url);
-          return;
-        }
+        // Health routes may answer non-2xx with a JSON status body. fields-aux
+        // returns 503 {"status":"down"} while it is down; that is a reading,
+        // not a failed fetch.
         const body = (await response.json()) as { status?: unknown };
-        if (typeof body.status === "string") health[monitor.url] = { status: body.status };
-        else failedUrls.add(monitor.url);
+        if (body.status === "up" || body.status === "standby" || body.status === "down") {
+          health[monitor.url] = { status: body.status };
+        } else failedUrls.add(monitor.url);
       } catch {
         failedUrls.add(monitor.url);
       }
@@ -91,7 +91,6 @@ function withUnknownHealth(page: StatusPageModel, failedUrls: Set<string>): Stat
   if (failedUrls.size === 0) return page;
   return {
     ...page,
-    stale: true,
     monitors: page.monitors.map((monitor) => {
       const spec = STATUS_MONITORS.find((item) => item.name === monitor.name);
       if (!spec || !failedUrls.has(spec.url) || monitor.state !== "up") return monitor;
@@ -105,7 +104,8 @@ async function pageFromUptimeRobot(payload: unknown, now: Date): Promise<StatusP
   const mapped = mapUptimeRobotToPage(payload, {
     now,
     health,
-    stale: failedUrls.size > 0,
+    // Page-wide stale is vendor fetch failure or data age, not a health miss.
+    stale: false,
     source: "uptimerobot",
   });
   return withUnknownHealth(mapped, failedUrls);
