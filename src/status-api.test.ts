@@ -699,9 +699,6 @@ test("getMonitors asks for a 90-day log window large enough to rebuild daily upt
   process.env.UPTIMEROBOT_API_KEY = INVENTED_UPTIMEROBOT_KEY;
   status.resetStatusCache();
   const original = globalThis.fetch;
-  const originalNow = Date.now;
-  const now = Date.parse("2026-12-30T22:10:00.000Z");
-  Date.now = () => now;
   let bodyText = "";
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
@@ -718,14 +715,10 @@ test("getMonitors asks for a 90-day log window large enough to rebuild daily upt
     assert.equal(params.get("logs"), "1", "getMonitors did not request logs=1");
     const limit = Number(params.get("logs_limit"));
     assert.equal(Number.isFinite(limit) && limit >= 100, true, "logs_limit is missing or below 100");
-    const start = Number(params.get("logs_start_date"));
-    const end = Number(params.get("logs_end_date"));
-    assert.equal(Number.isFinite(start) && Number.isFinite(end), true, "missing logs date window");
-    assert.equal(end >= now / 1000 - 120, true, "logs window does not reach now");
-    assert.equal(start <= now / 1000 - 89 * 86400, true, "logs window is shorter than 90 days");
+    assert.equal(params.has("logs_start_date"), false, "logs_start_date must not be sent");
+    assert.equal(params.has("logs_end_date"), false, "logs_end_date must not be sent");
   } finally {
     globalThis.fetch = original;
-    Date.now = originalNow;
     if (previous === undefined) delete process.env.UPTIMEROBOT_API_KEY;
     else process.env.UPTIMEROBOT_API_KEY = previous;
     status.resetStatusCache();
@@ -863,14 +856,84 @@ test("the schema keeps all_time_uptime_ratio for vendor fallback", () => {
   assert.equal(parsed.monitors[0]?.all_time_uptime_ratio, "100.000");
 });
 
+test("getMonitors omits logs_start_date and logs_end_date", async () => {
+  const previous = process.env.UPTIMEROBOT_API_KEY;
+  process.env.UPTIMEROBOT_API_KEY = INVENTED_UPTIMEROBOT_KEY;
+  status.resetStatusCache();
+  const original = globalThis.fetch;
+  let bodyText = "";
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (url.includes("uptimerobot.com")) {
+      bodyText = String(init?.body ?? "");
+      return jsonResponse(uptimeRobotFixture);
+    }
+    return jsonResponse({ status: "up" });
+  }) as typeof fetch;
+  try {
+    const { status: code } = await getStatus();
+    assert.equal(code, 200);
+    const params = new URLSearchParams(bodyText);
+    assert.equal(params.has("logs_start_date"), false, "logs_start_date must not be sent");
+    assert.equal(params.has("logs_end_date"), false, "logs_end_date must not be sent");
+    assert.equal(bodyText.includes("logs_start_date=0"), false, "logs_start_date=0 is rejected by the vendor");
+    assert.equal(params.get("logs"), "1");
+    const limit = Number(params.get("logs_limit"));
+    assert.equal(Number.isFinite(limit) && limit >= 100, true, "logs_limit is missing or below 100");
+  } finally {
+    globalThis.fetch = original;
+    if (previous === undefined) delete process.env.UPTIMEROBOT_API_KEY;
+    else process.env.UPTIMEROBOT_API_KEY = previous;
+    status.resetStatusCache();
+  }
+});
+
+test("a vendor stat fail is logged with the error type and parameter, never the API key", async () => {
+  const previous = process.env.UPTIMEROBOT_API_KEY;
+  process.env.UPTIMEROBOT_API_KEY = INVENTED_UPTIMEROBOT_KEY;
+  status.resetStatusCache();
+  const original = globalThis.fetch;
+  const originalError = console.error;
+  const logged: string[] = [];
+  console.error = (...args: unknown[]) => {
+    logged.push(args.map((arg) => String(arg)).join(" "));
+  };
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    if (String(input).includes("uptimerobot.com")) {
+      return jsonResponse({
+        stat: "fail",
+        error: {
+          type: "invalid_parameter",
+          parameter_name: "logs_start_date",
+          message: "logs_start_date is invalid.",
+        },
+      });
+    }
+    return jsonResponse({ status: "up" });
+  }) as typeof fetch;
+  try {
+    const { status: code, text } = await getStatus();
+    assert.equal(code, 503);
+    const line = logged.join("\n");
+    assert.match(line, /invalid_parameter/, "vendor error type was not logged");
+    assert.match(line, /logs_start_date/, "vendor parameter name was not logged");
+    assert.equal(line.includes(INVENTED_UPTIMEROBOT_KEY), false, "server log contains the API key");
+    assert.equal(text.includes(INVENTED_UPTIMEROBOT_KEY), false);
+    assert.equal(text.includes("invalid_parameter"), false, "vendor error leaked to the client");
+  } finally {
+    console.error = originalError;
+    globalThis.fetch = original;
+    if (previous === undefined) delete process.env.UPTIMEROBOT_API_KEY;
+    else process.env.UPTIMEROBOT_API_KEY = previous;
+    status.resetStatusCache();
+  }
+});
+
 test("getMonitors asks for all-time ratio and a log window that can cover creation", async () => {
   const previous = process.env.UPTIMEROBOT_API_KEY;
   process.env.UPTIMEROBOT_API_KEY = INVENTED_UPTIMEROBOT_KEY;
   status.resetStatusCache();
   const original = globalThis.fetch;
-  const originalNow = Date.now;
-  const now = Date.parse("2026-12-30T22:10:00.000Z");
-  Date.now = () => now;
   let bodyText = "";
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
@@ -887,12 +950,10 @@ test("getMonitors asks for all-time ratio and a log window that can cover creati
     assert.equal(params.get("all_time_uptime_ratio"), "1", "getMonitors did not request all_time_uptime_ratio=1");
     const limit = Number(params.get("logs_limit"));
     assert.equal(Number.isFinite(limit) && limit >= 200, true, "logs_limit was not raised for all-time coverage");
-    const start = Number(params.get("logs_start_date"));
-    assert.equal(Number.isFinite(start), true, "missing logs_start_date");
-    assert.equal(start <= now / 1000 - 90 * 86400, true, "logs_start_date does not cover creation beyond the 90-day bar window");
+    assert.equal(params.has("logs_start_date"), false, "logs_start_date must not be sent");
+    assert.equal(params.has("logs_end_date"), false, "logs_end_date must not be sent");
   } finally {
     globalThis.fetch = original;
-    Date.now = originalNow;
     if (previous === undefined) delete process.env.UPTIMEROBOT_API_KEY;
     else process.env.UPTIMEROBOT_API_KEY = previous;
     status.resetStatusCache();
